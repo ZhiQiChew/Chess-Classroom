@@ -23,6 +23,7 @@ const dests = (ch) => {
 function renderRoute() {
   const route = location.hash.replace(/^#/, '').replace(/\/$/, '') || '/';
   if (route === '/student-login') studentLogin();
+  else if (route === '/student-register') studentRegister();
   else if (route === '/teacher-login') teacherLogin();
   else if (route === '/student') student();
   else if (route === '/teacher') teacher();
@@ -42,6 +43,7 @@ async function currentRole() {
 function landing() {
   app.innerHTML = `<main class="auth-card"><h1>Chess Classroom</h1><p>Choose your login portal.</p>
     <a class="portal-link" href="#/student-login">Student login</a>
+    <a class="portal-link" href="#/student-register">Create a student account</a>
     <a class="portal-link teacher-link" href="#/teacher-login">Teacher login</a></main>`;
 }
 
@@ -98,12 +100,73 @@ async function student() {
   });
 }
 
+function studentRegister() {
+  app.innerHTML = `<main class="auth-card">
+    <p class="auth-eyebrow">CHESS CLASSROOM</p>
+    <h1>Create your student account</h1>
+    <p>Register with your email to start practising. Your account will automatically receive student access.</p>
+    <form id="student-register-form">
+      <label>Full name<input id="register-name" type="text" maxlength="60" autocomplete="name" placeholder="Your full name" required></label>
+      <label>Email address<input id="register-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+      <label>Password<input id="register-password" type="password" minlength="8" autocomplete="new-password" placeholder="At least 8 characters" required></label>
+      <label>Confirm password<input id="register-confirm" type="password" minlength="8" autocomplete="new-password" placeholder="Enter your password again" required></label>
+      <button id="student-register" type="submit">Create account</button>
+    </form>
+    <p id="register-message" role="status" aria-live="polite"></p>
+    <p class="auth-links"><a href="#/student-login">Already have an account? Sign in</a></p>
+    <p class="auth-links"><a href="#/">Back to home</a></p>
+  </main>`;
+
+  $('#student-register-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const name = $('#register-name').value.trim();
+    const email = $('#register-email').value.trim();
+    const password = $('#register-password').value;
+    const confirm = $('#register-confirm').value;
+    const button = $('#student-register');
+    const message = $('#register-message');
+    if (!name) { message.textContent = 'Please enter your full name.'; return; }
+    if (password.length < 8) { message.textContent = 'Your password must contain at least 8 characters.'; return; }
+    if (password !== confirm) { message.textContent = 'The passwords do not match.'; return; }
+
+    button.disabled = true;
+    message.textContent = 'Creating your account…';
+    const { data, error } = await sb.auth.signUp({
+      email,
+      password,
+      options: { data: { full_name: name } }
+    });
+    button.disabled = false;
+    if (error) {
+      message.textContent = error.message;
+      return;
+    }
+    if (data.session) {
+      try {
+        const role = await currentRole();
+        if (role !== 'student') {
+          await sb.auth.signOut();
+          message.textContent = 'Your account was created, but student access could not be verified. Please contact your teacher.';
+          return;
+        }
+        localStorage.setItem('name', name);
+        message.textContent = 'Account created successfully. Opening your classroom…';
+        location.hash = '/student';
+      } catch (e) {
+        message.textContent = 'Account created, but we could not verify your role. Please sign in after contacting your teacher.';
+      }
+    } else {
+      message.textContent = 'Registration successful. Check your email for a confirmation link, then return to Student Login to sign in.';
+    }
+  });
+}
+
 function studentLogin() {
   app.innerHTML = `<main class="auth-card"><h1>Student sign in</h1>
     <p>Use the email address and password provided by your teacher.</p>
     <label>Email<br><input id="student-email" type="email" autocomplete="username" placeholder="Student email"></label><br>
     <label>Password<br><input id="student-password" type="password" autocomplete="current-password" placeholder="Password"></label><br>
-    <button id="student-login">Sign in</button><p id="student-error" role="alert"></p><p><a href="#/teacher-login">Teacher login</a> · <a href="#/">Home</a></p></main>`;
+    <button id="student-login">Sign in</button><p id="student-error" role="alert"></p><p><a href="#/student-register">New student? Create an account</a></p><p><a href="#/teacher-login">Teacher login</a> · <a href="#/">Home</a></p></main>`;
   $('#student-login').onclick = async () => {
     const button = $('#student-login');
     button.disabled = true;

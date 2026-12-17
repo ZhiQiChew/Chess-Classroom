@@ -132,3 +132,14 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+/* Student self-registration */
+.auth-eyebrow { margin: 0 0 8px !important; color: var(--green) !important; font-size: .72rem; font-weight: 800; letter-spacing: .14em; }
+#student-register-form { display: grid; gap: 8px; margin-top: 18px; }
+#student-register-form label { display: block; margin: 4px 0; }
+#student-register-form input { display: block; width: 100%; margin-top: 8px; }
+#student-register { width: 100%; margin: 12px 0 4px; background: var(--green); color: #fff; border-color: var(--green); padding: 12px 18px; }
+#student-register:hover { background: var(--green-dark); }
+#student-register:disabled { opacity: .6; cursor: wait; }
+#register-message { min-height: 24px; margin: 10px 0 14px; overflow-wrap: anywhere; font-size: .9rem; }
+.auth-links { margin: 8px 0 !important; }
