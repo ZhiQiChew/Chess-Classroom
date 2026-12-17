@@ -994,8 +994,9 @@ async function listExercises() {
 
 
 async function manageExerciseVisibility(ex, row) {
-  const existing = row.querySelector('.visibility-panel');
-  if (existing) { existing.remove(); return; }
+  // The panel is inserted after the exercise row, so check its next sibling.
+  const existing = row.nextElementSibling;
+  if (existing?.classList.contains('visibility-panel')) { existing.remove(); return; }
   const panel = document.createElement('div'); panel.className = 'visibility-panel'; panel.textContent = 'Loading visibility settings…'; row.after(panel);
   const [{ data: classes, error: ce }, { data: students, error: se }, { data: hidden, error: he }, { data: roles }] = await Promise.all([
     sb.from('chess_classes').select('*').order('name'),
