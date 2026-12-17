@@ -14,6 +14,7 @@ create table moves (
   san text not null,
   fen_after text not null,
   correct boolean,
+  engine boolean default false,
   created_at timestamptz default now()
 );
 alter table exercises enable row level security;
@@ -25,3 +26,13 @@ create policy "anyone inserts moves" on moves for insert to anon, authenticated 
 create policy "teacher manages exercises" on exercises for all to authenticated using (true) with check (true);
 create policy "teacher reads moves" on moves for select to authenticated using (true);
 alter publication supabase_realtime add table moves;
+
+-- Table-level permissions (some projects don't grant these automatically)
+grant usage on schema public to anon, authenticated;
+grant select on exercises to anon;
+grant select, insert, update, delete on exercises to authenticated;
+grant insert on moves to anon;
+grant select, insert on moves to authenticated;
+
+-- If you already created the moves table earlier, add the new column:
+-- alter table moves add column if not exists engine boolean default false;
