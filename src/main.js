@@ -40,10 +40,15 @@ function bestMove(fen, skill) {
 
 /* ---------------- Student ---------------- */
 async function student() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return studentLogin();
+  const email = session.user.email || '';
   app.innerHTML = `<h1>Chess practice</h1>
+    <p>Signed in as ${esc(email)} <button id="student-out">Sign out</button></p>
     <label>Your name <input id="name" maxlength="40"></label><br>
     <label>Engine level <select id="lvl"><option value="1">Beginner</option><option value="5" selected>Easy</option><option value="10">Medium</option><option value="16">Hard</option><option value="20">Maximum</option></select></label>
     <div id="list">Loading…</div>`;
+  $('#student-out').onclick = async () => { await sb.auth.signOut(); studentLogin(); };
   $('#name').value = localStorage.getItem('name') || '';
   const { data, error } = await sb.from('exercises').select('*').order('created_at');
   const list = $('#list');
@@ -67,6 +72,26 @@ async function student() {
   });
 }
 
+function studentLogin() {
+  app.innerHTML = `<h1>Student sign in</h1>
+    <p>Use the email address and password provided by your teacher.</p>
+    <label>Email<br><input id="student-email" type="email" autocomplete="username" placeholder="Student email"></label><br>
+    <label>Password<br><input id="student-password" type="password" autocomplete="current-password" placeholder="Password"></label><br>
+    <button id="student-login">Sign in</button><p id="student-error" role="alert"></p>`;
+  $('#student-login').onclick = async () => {
+    const button = $('#student-login');
+    button.disabled = true;
+    $('#student-error').textContent = 'Signing in…';
+    const { error } = await sb.auth.signInWithPassword({
+      email: $('#student-email').value.trim(),
+      password: $('#student-password').value
+    });
+    button.disabled = false;
+    if (error) $('#student-error').textContent = 'Sign in failed. Check your email and password.';
+    else student();
+  };
+}
+
 function play(ex, name, mode, skill) {
   const vsEngine = mode === 'engine';
   const selfPlay = mode === 'self';
@@ -79,9 +104,9 @@ function play(ex, name, mode, skill) {
 
   app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2>
     <p>${selfPlay ? 'Play both White and Black yourself.' : `You play ${colorName(me)}${vsEngine ? ' against the engine' : ''}.`}</p>
-    <div id="board" class="board"></div>
+    <div class="board-wrap"><div id="board" class="board"></div><div id="promotion-picker" class="promotion-picker" hidden></div></div>
     <p id="msg"></p>
-    <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div></section>
+    <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div><button id="return-current" hidden>Return to current position</button></section>
     <button id="takeback" disabled>↶ Take Back</button>
     <button id="retry">Retry</button>`;
   $('#back').onclick = student;
@@ -152,10 +177,28 @@ function play(ex, name, mode, skill) {
     const rows = [];
     for (let i = 0; i < moves.length; i += 2) {
       const number = Math.floor(i / 2) + 1;
-      rows.push(`<div class="student-move-row"><b>${number}.</b><span>${esc(moves[i]?.move.san || '')}</span><span>${esc(moves[i + 1]?.move.san || '')}</span></div>`);
+      const button = (entry, idx) => entry
+        ? `<button class="student-move-button" data-index="${idx}">${esc(entry.move.san)}</button>` : '<span></span>';
+      rows.push(`<div class="student-move-row"><b>${number}.</b>${button(moves[i], i)}${button(moves[i + 1], i + 1)}</div>`);
     }
     box.innerHTML = rows.join('');
+    box.querySelectorAll('.student-move-button').forEach((b) => {
+      b.onclick = () => {
+        const index = Number(b.dataset.index);
+        const entry = moves[index];
+        if (!entry) return;
+        cg.set({ fen: entry.move.after, lastMove: [entry.move.from, entry.move.to], movable: { color: undefined, dests: new Map() } });
+        $('#return-current').hidden = false;
+        $('#msg').textContent = `Viewing position after ${Math.floor(index / 2) + 1}${index % 2 ? '…' : '.'} ${entry.move.san}.`;
+      };
+    });
   }
+
+  $('#return-current').onclick = () => {
+    $('#return-current').hidden = true;
+    sync(history.length ? [history[history.length - 1].move.from, history[history.length - 1].move.to] : undefined);
+    msg('Back to the current position.');
+  };
 
   async function undoTurn() {
     const count = undoCount();
@@ -189,7 +232,7 @@ function play(ex, name, mode, skill) {
       const uci = await bestMove(ch.fen(), skill);
       const r = ch.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
       const id = await logMove(ply, r.san, ch.fen(), null, true);
-      history.push({ move: r, moveId: id, isAuto: true });
+      history.push({ move: { ...r, after: ch.fen() }, moveId: id, isAuto: true });
       ply = history.length;
       busy = false; sync([r.from, r.to]);
       if (ch.isGameOver()) end(); else msg('Your move.');
@@ -199,11 +242,43 @@ function play(ex, name, mode, skill) {
     }
   }
 
+  function choosePromotion(square, side) {
+    return new Promise((resolve) => {
+      const picker = $('#promotion-picker');
+      const board = $('#board');
+      const file = square.charCodeAt(0) - 97;
+      const rank = Number(square[1]);
+      const orientation = side === me ? colorName(me) : colorName(me === 'w' ? 'b' : 'w');
+      const col = orientation === 'white' ? file : 7 - file;
+      const row = orientation === 'white' ? 8 - rank : rank - 1;
+      const size = board.clientWidth / 8;
+      picker.innerHTML = '';
+      const symbols = side === 'w' ? { q: '♕', r: '♖', b: '♗', n: '♘' } : { q: '♛', r: '♜', b: '♝', n: '♞' };
+      ['q', 'r', 'b', 'n'].forEach((piece) => {
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'promotion-piece';
+        button.textContent = symbols[piece]; button.title = ({ q: 'Queen', r: 'Rook', b: 'Bishop', n: 'Knight' })[piece];
+        button.onclick = () => { picker.hidden = true; resolve(piece); };
+        picker.append(button);
+      });
+      picker.style.left = `${Math.max(0, Math.min(board.clientWidth - size, col * size))}px`;
+      picker.style.top = `${Math.max(0, row * size - size)}px`;
+      picker.hidden = false;
+      const cancel = (event) => {
+        if (event.key === 'Escape') { picker.hidden = true; document.removeEventListener('keydown', cancel); resolve(null); }
+      };
+      document.addEventListener('keydown', cancel, { once: true });
+    });
+  }
+
   async function onMove(from, to) {
     if (busy) return sync();
     let promotion;
     if (ch.get(from)?.type === 'p' && (to[1] === '8' || to[1] === '1')) {
-      promotion = (prompt('Promote to q, r, b or n?', 'q') || 'q')[0].toLowerCase();
+      busy = true; sync();
+      promotion = await choosePromotion(to, ch.turn());
+      if (!promotion) { busy = false; return sync(); }
+      busy = false;
     }
     let mv;
     try { mv = ch.move({ from, to, promotion }); } catch { return sync(); }
@@ -211,7 +286,7 @@ function play(ex, name, mode, skill) {
     busy = true; sync([from, to]);
     const ok = sol.length ? mv.san === sol[ply] : null;
     const id = await logMove(ply, mv.san, ch.fen(), ok, false);
-    history.push({ move: mv, moveId: id, isAuto: false });
+    history.push({ move: { ...mv, after: ch.fen() }, moveId: id, isAuto: false });
     ply = history.length;
     busy = false; sync([from, to]);
 
@@ -231,7 +306,7 @@ function play(ex, name, mode, skill) {
         try {
           const r = ch.move(sol[ply]);
           const autoId = await logMove(ply, r.san, ch.fen(), true, true);
-          history.push({ move: r, moveId: autoId, isAuto: true });
+          history.push({ move: { ...r, after: ch.fen() }, moveId: autoId, isAuto: true });
           ply = history.length;
           busy = false; sync([r.from, r.to]);
           if (ply >= sol.length) msg('Line complete — well done!');
@@ -269,6 +344,12 @@ let chan;
 async function teacher() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return login();
+  const teacherEmail = (import.meta.env.VITE_TEACHER_EMAIL || '').trim().toLowerCase();
+  if (!teacherEmail || (session.user.email || '').toLowerCase() !== teacherEmail) {
+    app.innerHTML = `<h1>Access denied</h1><p>This account is not authorised as a teacher.</p><button id="student-area">Go to student sign in</button>`;
+    $('#student-area').onclick = async () => { await sb.auth.signOut(); studentLogin(); };
+    return;
+  }
   app.innerHTML = `<h1>Teacher</h1><button id="out">Sign out</button>
     <h2>Import from a Lichess study</h2>
     <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>

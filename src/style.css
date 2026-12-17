@@ -24,3 +24,12 @@ input{width:320px}textarea{width:100%;height:80px}
 .teacher-move-row{grid-template-columns:38px minmax(70px,1fr) minmax(70px,1fr)}
 .teacher-move-row .mv{justify-self:start;margin:1px}
 .undo-summary{color:#d8baba;font-size:.9em;margin:6px 0}
+
+.board-wrap{position:relative;width:min(92vw,560px)}
+.promotion-picker{position:absolute;z-index:20;display:flex;gap:2px;padding:3px;background:#f0d9b5;border:2px solid #6b4b2a;border-radius:7px;box-shadow:0 3px 12px #0009}
+.promotion-picker[hidden]{display:none}
+.promotion-piece{width:calc(min(92vw,560px)/8 - 4px);height:calc(min(92vw,560px)/8 - 4px);margin:0;padding:0;border:0;border-radius:4px;background:#fff0d8;color:#21180f;font-size:clamp(25px,6vw,42px);line-height:1}
+.promotion-piece:hover{background:#fff}
+.student-move-button{margin:0;padding:5px 9px;justify-self:start;min-width:54px;font-variant-numeric:tabular-nums}
+.student-move-button:hover{border-color:#d8b36a}
+#return-current{margin-top:8px}
