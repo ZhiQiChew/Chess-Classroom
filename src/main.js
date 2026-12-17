@@ -826,7 +826,7 @@ async function listExercises() {
 
 let watchedStudent = '';
 async function results(ex) {
-  $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label><div class="row"><div><div id="vb" class="board small"></div><div class="var-controls"><button type="button" id="at-start" title="Start">⏮</button><button type="button" id="at-prev" title="Back">◀</button><button type="button" id="at-next" title="Forward">▶</button><button type="button" id="at-end" title="End">⏭</button></div></div><div id="att">Loading…</div></div>`;
+  $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label> <button type="button" id="del-student" hidden></button><div class="row"><div><div id="vb" class="board small"></div><div class="var-controls"><button type="button" id="at-start" title="Start">⏮</button><button type="button" id="at-prev" title="Back">◀</button><button type="button" id="at-next" title="Forward">▶</button><button type="button" id="at-end" title="End">⏭</button></div></div><div id="att">Loading…</div></div>`;
   const view = Chessground($('#vb'), { fen: ex.fen, viewOnly: true });
   const rows = [];
   const picker = $('#watch-student');
@@ -850,6 +850,17 @@ async function results(ex) {
   $('#at-prev').onclick = () => step((i) => i - 1);
   $('#at-next').onclick = () => step((i) => i + 1);
   $('#at-end').onclick = () => step((i, end) => end);
+  // Deletes matching rows of this exercise, then removes them from the screen.
+  const remove = async (column, value, question) => {
+    if (!confirm(question)) return;
+    const { data: gone, error } = await sb.from('moves').delete().eq('exercise_id', ex.id).eq(column, value).select('attempt_id');
+    if (error || !gone?.length) return alert('Could not delete: ' + (error?.message || 'nothing was removed. Has supabase-delete-attempts-migration.sql been run?'));
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i][column] === value) rows.splice(i, 1);
+    cursor = null;
+    view.set({ fen: ex.fen });
+    draw(); follow();
+  };
+  $('#del-student').onclick = () => remove('student', watchedStudent, `Delete all attempts by ${watchedStudent} on "${ex.title}"? This cannot be undone.`);
   const follow = () => {
     if (!watchedStudent) return;
     cursor = null;
@@ -860,6 +871,9 @@ async function results(ex) {
     const names = [...new Set([...rows.map((r) => r.student), watchedStudent].filter(Boolean))].sort((x, y) => x.localeCompare(y));
     picker.innerHTML = '<option value="">All students</option>' + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
     picker.value = watchedStudent;
+    const delAll = $('#del-student');
+    delAll.hidden = !rows.some((r) => r.student === watchedStudent);
+    delAll.textContent = `Delete all of ${watchedStudent}’s attempts here`;
     const g = {};
     rows.filter((r) => !watchedStudent || r.student === watchedStudent).forEach((r) => (g[r.attempt_id] ||= []).push(r));
     $('#att').innerHTML = Object.values(g).reverse().map((a) => {
@@ -872,8 +886,9 @@ async function results(ex) {
         const button = (m) => m ? `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-id="${esc(m.attempt_id)}" data-i="${moves.indexOf(m)}">${esc(m.san)}</button>` : '<span></span>';
         moveRows.push(`<div class="teacher-move-row"><b>${number}.</b>${button(moves[i])}${button(moves[i + 1])}</div>`);
       }
-      return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small><div class="teacher-move-list">${moveRows.join('')}</div>${undos.length ? `<div class="undo-summary">↶ ${undos.length} take-back event(s)</div>` : ''}</div>`;
+      return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small> <button type="button" class="del-att" data-id="${esc(a[0].attempt_id)}">Delete attempt</button><div class="teacher-move-list">${moveRows.join('')}</div>${undos.length ? `<div class="undo-summary">↶ ${undos.length} take-back event(s)</div>` : ''}</div>`;
     }).join('') || (watchedStudent ? 'No attempts from this student on this exercise yet.' : 'No attempts yet.');
+    document.querySelectorAll('.del-att').forEach((b) => (b.onclick = () => remove('attempt_id', b.dataset.id, 'Delete this attempt? This cannot be undone.')));
     document.querySelectorAll('.mv').forEach((b) => (b.onclick = () => showMove(b.dataset.id, Number(b.dataset.i))));
   };
   picker.onchange = () => { watchedStudent = picker.value; cursor = null; view.set({ fen: ex.fen }); draw(); follow(); };
