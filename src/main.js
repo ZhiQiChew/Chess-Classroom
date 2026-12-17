@@ -82,21 +82,35 @@ async function student() {
   const list = $('#list');
   if (error) return (list.textContent = error.message);
   list.innerHTML = data.length ? '' : 'No exercises yet.';
-  data.forEach((ex) => {
-    const row = document.createElement('div');
-    row.innerHTML = `<b>${esc(ex.title)}</b> `;
-    [['Study line', 'study'], ['Play vs engine', 'engine'], ['Play both sides', 'self']].forEach(([label, mode]) => {
-      const b = document.createElement('button');
-      b.textContent = label;
-      b.onclick = () => {
-        const n = $('#name').value.trim();
-        if (!n) return $('#name').focus();
-        localStorage.setItem('name', n);
-        play(ex, n, mode, +$('#lvl').value);
-      };
-      row.append(b);
+  const sections = [
+    ['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']
+  ];
+  sections.forEach(([key, label]) => {
+    const exercises = data.filter((ex) => (ex.section || 'opening') === key);
+    const heading = document.createElement('section');
+    heading.className = 'exercise-section';
+    heading.innerHTML = `<h2>${label}</h2>`;
+    if (!exercises.length) heading.insertAdjacentHTML('beforeend', '<p class="muted">No exercises in this section yet.</p>');
+    exercises.forEach((ex) => {
+      const row = document.createElement('div');
+      row.className = 'exercise-row';
+      row.innerHTML = `<b>${esc(ex.title)}</b> `;
+      const modes = [['Study line', 'study'], ['Play both sides', 'self']];
+      if (key !== 'opening') modes.splice(1, 0, ['Play vs engine', 'engine']);
+      modes.forEach(([modeLabel, mode]) => {
+        const b = document.createElement('button');
+        b.textContent = modeLabel;
+        b.onclick = () => {
+          const n = $('#name').value.trim();
+          if (!n) return $('#name').focus();
+          localStorage.setItem('name', n);
+          play(ex, n, mode, +$('#lvl').value);
+        };
+        row.append(b);
+      });
+      heading.append(row);
     });
-    list.append(row);
+    list.append(heading);
   });
 }
 
@@ -200,8 +214,15 @@ function play(ex, name, mode, skill) {
     <p id="msg"></p>
     <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div><button id="return-current" hidden>Return to current position</button></section>
     <button id="takeback" disabled>↶ Take Back</button>
-    <button id="retry">Retry</button>`;
+    <button id="retry">Retry</button>
+    ${!vsEngine && !selfPlay ? '<button id="hint" type="button">Hint</button>' : ''}
+    <p id="hint-msg" class="hint-message" aria-live="polite"></p>`;
   $('#back').onclick = student;
+  if ($('#hint')) $('#hint').onclick = () => {
+    const expected = sol[ply];
+    if (!expected) { $('#hint-msg').textContent = 'No further hint is available for this line.'; return; }
+    $('#hint-msg').textContent = `Hint: the next move is ${expected}. Find the correct squares and play it yourself.`;
+  };
   $('#retry').onclick = () => {
     if (confirm('Start a new attempt? Your previous attempt will be kept for your teacher.')) {
       play(ex, name, mode, skill);
@@ -453,6 +474,7 @@ async function teacher() {
   }
   app.innerHTML = `<h1>Teacher</h1><button id="out">Sign out</button>
     <h2>Import from a Lichess study</h2>
+    <label>Section <select id="exercise-section"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select></label><br>
     <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>
     <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
     <button id="imp">Import</button> <span id="imsg"></span>
@@ -471,7 +493,8 @@ async function teacher() {
       }
       const rows = text.trim().split(/\n\s*\n(?=\[Event )/).map(parseChapter).filter(Boolean);
       if (!rows.length) throw new Error('No readable chapters found');
-      const { error } = await sb.from('exercises').insert(rows);
+      const section = $('#exercise-section').value;
+      const { error } = await sb.from('exercises').insert(rows.map((row) => ({ ...row, section })));
       if (error) throw error;
       imsg.textContent = `Imported ${rows.length} chapter(s).`; listExercises();
     } catch (e) { imsg.textContent = e.message; }
@@ -484,7 +507,17 @@ async function listExercises() {
   const box = $('#exs'); box.innerHTML = '';
   (data || []).forEach((ex) => {
     const row = document.createElement('div');
-    row.innerHTML = `<button class="o">${esc(ex.title)}</button><button class="d">Delete</button>`;
+    const sectionName = ({ opening: 'Opening', middlegame: 'Middlegame', endgame: 'Endgame' })[ex.section || 'opening'];
+    row.innerHTML = `<select class="exercise-section-select" aria-label="Section for ${esc(ex.title)}"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select> <button class="o">${esc(ex.title)}</button><button class="d">Delete</button>`;
+    const sectionSelect = row.querySelector('.exercise-section-select');
+    sectionSelect.value = ex.section || 'opening';
+    sectionSelect.onchange = async () => {
+      sectionSelect.disabled = true;
+      const { error } = await sb.from('exercises').update({ section: sectionSelect.value }).eq('id', ex.id);
+      sectionSelect.disabled = false;
+      if (error) { alert('Could not update exercise section: ' + error.message); sectionSelect.value = ex.section || 'opening'; }
+      else ex.section = sectionSelect.value;
+    };
     row.querySelector('.o').onclick = () => results(ex);
     row.querySelector('.d').onclick = async () => {
       if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }

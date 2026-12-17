@@ -143,3 +143,14 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 #student-register:disabled { opacity: .6; cursor: wait; }
 #register-message { min-height: 24px; margin: 10px 0 14px; overflow-wrap: anywhere; font-size: .9rem; }
 .auth-links { margin: 8px 0 !important; }
+
+
+/* v9: sectioned exercise library and student hints */
+.exercise-section { margin: 22px 0; padding: 16px; border: 1px solid var(--line); border-radius: 15px; background: #fff; }
+.exercise-section h2 { margin: 0 0 12px; color: var(--green-dark, #24553b); }
+.exercise-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid #edf1ed; }
+.exercise-row b { min-width: min(220px, 100%); margin-right: auto; }
+.muted { color: #829087; }
+.hint-message { width: min(560px, 100%); min-height: 1.5em; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: #f1f7f2; color: #24553b; font-weight: 600; }
+.section-tag { display: inline-block; margin-right: 6px; padding: 4px 8px; border-radius: 999px; background: #edf5ef; color: #24553b; font-weight: 700; }
+.exercise-section-select { max-width: 150px; padding: 8px 10px; }
