@@ -58,3 +58,9 @@ Set the two Supabase environment variables in your hosting provider, then deploy
 - Do not expose a Supabase `service_role` key in the website or `.env` variables prefixed with `VITE_`.
 - Run the SQL migration only once.
 - Keep the original database tables and existing move-history migration. This role migration replaces the earlier student-login migration file; use this version of the SQL file.
+
+## Class management and exercise visibility (v27)
+
+After applying the existing student login, approval, username, and attempts migrations, run `supabase-class-management-visibility-migration.sql` once in the Supabase SQL Editor.
+
+The teacher portal then supports creating/renaming/deleting classes, assigning each student to one class (or Unassigned), and hiding an exercise from selected classes and/or individual students. Students only receive exercises permitted by the database visibility policy. Removing a class unassigns its students and removes that class's exercise-hide rules. Existing attempts are not deleted.

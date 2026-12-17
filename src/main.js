@@ -775,6 +775,7 @@ async function teacher() {
     return;
   }
   app.innerHTML = `<h1>Teacher</h1><button id="out">Sign out</button>
+    <h2>Class management</h2><div id="class-manager">Loading…</div>
     <h2>Student accounts</h2><div id="students">Loading…</div>
     <h2>Import from a Lichess study</h2>
     <label>Section <select id="exercise-section"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select></label>
@@ -785,6 +786,7 @@ async function teacher() {
     <h2>Exercises</h2><div id="exs"></div><div id="res"></div>`;
   $('#out').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
   $('#exercise-section').onchange = fillImportSubsections;
+  listClasses();
   listStudents();
   $('#imp').onclick = async () => {
     const imsg = $('#imsg'); imsg.textContent = 'Importing…';
@@ -818,15 +820,68 @@ async function teacher() {
   listExercises();
 }
 
+async function listClasses() {
+  const box = $('#class-manager');
+  if (!box) return;
+  const [{ data: classes, error: classError }, { data: students, error: studentError }] = await Promise.all([
+    sb.from('chess_classes').select('*').order('name'),
+    sb.rpc('list_students')
+  ]);
+  if (!box.isConnected) return;
+  if (classError || studentError) {
+    box.innerHTML = `<p class="muted">Class management needs the new database migration. ${esc(classError?.message || studentError?.message || '')}</p>`;
+    return;
+  }
+  const { data: roles, error: roleError } = await sb.from('user_roles').select('user_id, username, class_id').eq('role', 'student');
+  if (roleError) { box.textContent = roleError.message; return; }
+  const roleById = Object.fromEntries((roles || []).map(r => [r.user_id, r]));
+  box.innerHTML = `<div class="class-create"><input id="class-name" maxlength="60" placeholder="New class name"><button id="create-class">Create class</button></div>
+    <div class="class-list">${(classes || []).map(c => `<div class="class-card" data-class="${c.id}"><div><b>${esc(c.name)}</b> <span class="muted">${(students || []).filter(st => roleById[st.user_id]?.class_id === c.id).length} students</span></div><div class="class-actions"><button data-rename="${c.id}">Rename</button><button data-delete="${c.id}">Delete</button></div></div>`).join('') || '<p class="muted">No classes created yet.</p>'}</div>`;
+  $('#create-class').onclick = async () => {
+    const name = $('#class-name').value.trim(); if (!name) return $('#class-name').focus();
+    const { error } = await sb.from('chess_classes').insert({ name });
+    if (error) alert('Could not create class: ' + error.message); else listClasses();
+  };
+  box.querySelectorAll('[data-rename]').forEach(b => b.onclick = async () => {
+    const c = classes.find(x => x.id === b.dataset.rename); const name = prompt('Rename class', c.name)?.trim();
+    if (!name) return; const { error } = await sb.from('chess_classes').update({ name }).eq('id', c.id);
+    if (error) alert(error.message); else listClasses();
+  });
+  box.querySelectorAll('[data-delete]').forEach(b => b.onclick = async () => {
+    const c = classes.find(x => x.id === b.dataset.delete);
+    if (!confirm(`Delete class "${c.name}"? Students will become unassigned. Exercise visibility rules for this class will also be removed.`)) return;
+    const { error: visibilityError } = await sb.from('exercise_visibility').delete().eq('target_type', 'class').eq('target_id', c.id);
+    if (visibilityError) { alert('Could not remove class visibility rules: ' + visibilityError.message); return; }
+    const { error } = await sb.from('chess_classes').delete().eq('id', c.id);
+    if (error) alert(error.message); else { listClasses(); listStudents(); listExercises(); }
+  });
+  // Keep the latest class and membership data for the student assignment selectors.
+  window.__chessClasses = classes || [];
+  window.__chessStudentRoles = roleById;
+}
+
 async function listStudents() {
   const box = $('#students');
   const { data, error } = await sb.rpc('list_students');
   if (!box.isConnected) return;
   if (error) { box.innerHTML = `<p class="muted">Approval is not set up (${esc(error.message)}). Run supabase-student-approval-migration.sql.</p>`; return; }
+  const [{ data: roles }, { data: classes }] = await Promise.all([
+    sb.from('user_roles').select('user_id, username, class_id').eq('role', 'student'),
+    sb.from('chess_classes').select('id, name').order('name')
+  ]);
+  const roleById = Object.fromEntries((roles || []).map(r => [r.user_id, r]));
+  const classOptions = `<option value="">Unassigned</option>` + (classes || []).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
   const waiting = data.filter((st) => !st.approved).length;
   box.innerHTML = `<p>${waiting} waiting for approval <button id="refresh-students">Refresh</button></p>`
-    + data.map((st) => `<div class="exercise-row" data-id="${st.user_id}"><b>${esc(st.full_name || st.email)}</b><span class="exercise-side-label">${esc(st.email)}</span>${st.approved ? '<button data-act="revoke">Remove access</button>' : '<button data-act="approve">Approve</button><button data-act="reject">Reject</button>'}</div>`).join('');
-  $('#refresh-students').onclick = listStudents;
+    + data.map((st) => { const r = roleById[st.user_id] || {}; return `<div class="exercise-row student-account-row" data-id="${st.user_id}"><div class="student-account-info"><b>${esc(r.username || st.full_name || st.email)}</b><span class="exercise-side-label">${esc(st.email)}</span></div><label class="student-class-select-label">Class <select data-class-select><option value="">Unassigned</option>${(classes || []).map(c => `<option value="${c.id}" ${r.class_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>${st.approved ? '<button data-act="revoke">Remove access</button>' : '<button data-act="approve">Approve</button><button data-act="reject">Reject</button>'}</div>`; }).join('');
+  $('#refresh-students').onclick = () => { listClasses(); listStudents(); };
+  box.querySelectorAll('[data-class-select]').forEach(select => select.onchange = async () => {
+    const id = select.closest('[data-id]').dataset.id; select.disabled = true;
+    const { error } = await sb.from('user_roles').update({ class_id: select.value || null }).eq('user_id', id);
+    select.disabled = false;
+    if (error) { alert('Could not assign class: ' + error.message); listStudents(); }
+    else listClasses();
+  });
   box.querySelectorAll('button[data-act]').forEach((b) => {
     b.onclick = async () => {
       const id = b.closest('[data-id]').dataset.id, act = b.dataset.act;
@@ -904,7 +959,7 @@ async function listExercises() {
     items.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row teacher-row';
-      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="d">Delete</button>`;
+      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="visibility-btn">Visibility</button><button class="d">Delete</button>`;
       const placeSelect = row.querySelector('.exercise-section-select');
       const sideSelect = row.querySelector('.exercise-side-select');
       sideSelect.value = ex.student_color || 'white';
@@ -925,6 +980,7 @@ async function listExercises() {
         if (error) { alert('Could not move the exercise: ' + error.message); placeSelect.value = current; placeSelect.disabled = false; }
         else listExercises();
       };
+      row.querySelector('.visibility-btn').onclick = () => manageExerciseVisibility(ex, row);
       if (section === 'opening') row.querySelector('.o').remove();
       else row.querySelector('.o').onclick = () => results(ex);
       row.querySelector('.v').onclick = () => variationEditor(ex);
@@ -933,6 +989,35 @@ async function listExercises() {
       };
       grid.append(row);
     });
+  });
+}
+
+
+async function manageExerciseVisibility(ex, row) {
+  const existing = row.querySelector('.visibility-panel');
+  if (existing) { existing.remove(); return; }
+  const panel = document.createElement('div'); panel.className = 'visibility-panel'; panel.textContent = 'Loading visibility settings…'; row.after(panel);
+  const [{ data: classes, error: ce }, { data: students, error: se }, { data: hidden, error: he }, { data: roles }] = await Promise.all([
+    sb.from('chess_classes').select('*').order('name'),
+    sb.rpc('list_students'),
+    sb.from('exercise_visibility').select('*').eq('exercise_id', ex.id),
+    sb.from('user_roles').select('user_id, username, class_id').eq('role', 'student')
+  ]);
+  if (ce || se || he) { panel.textContent = `Could not load visibility settings: ${ce?.message || se?.message || he?.message}`; return; }
+  const roleMap = Object.fromEntries((roles || []).map(r => [r.user_id, r]));
+  const isHidden = (kind, id) => (hidden || []).some(h => h.target_type === kind && h.target_id === id);
+  panel.innerHTML = `<h4>Hide “${esc(ex.title)}” from</h4><p class="muted">Hidden exercises will not appear in the selected students’ exercise list.</p>
+    <div class="visibility-targets"><div><b>Classes</b>${(classes || []).map(c => `<label><input type="checkbox" data-kind="class" data-id="${c.id}" ${isHidden('class',c.id)?'checked':''}> ${esc(c.name)}</label>`).join('') || '<span class="muted">No classes</span>'}</div>
+    <div><b>Individual students</b>${(students || []).map(st => `<label><input type="checkbox" data-kind="student" data-id="${st.user_id}" ${isHidden('student',st.user_id)?'checked':''}> ${esc(roleMap[st.user_id]?.username || st.full_name || st.email)}</label>`).join('')}</div></div>
+    <small class="muted">Tick a box to hide the exercise; untick it to show it again.</small>`;
+  panel.querySelectorAll('input[type=checkbox]').forEach(input => input.onchange = async () => {
+    input.disabled = true;
+    const payload = { exercise_id: ex.id, target_type: input.dataset.kind, target_id: input.dataset.id };
+    const result = input.checked
+      ? await sb.from('exercise_visibility').upsert(payload, { onConflict: 'exercise_id,target_type,target_id' })
+      : await sb.from('exercise_visibility').delete().eq('exercise_id', ex.id).eq('target_type', input.dataset.kind).eq('target_id', input.dataset.id);
+    input.disabled = false;
+    if (result.error) { alert('Could not update visibility: ' + result.error.message); input.checked = !input.checked; }
   });
 }
 
