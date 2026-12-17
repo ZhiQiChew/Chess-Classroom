@@ -316,6 +316,7 @@ function play(ex, name, mode, skill) {
       <div class="board-wrap"><div id="board" class="board"></div><div id="promotion-picker" class="promotion-picker" hidden></div></div>
       <aside class="student-game-sidebar">
         <p id="msg" aria-live="polite"></p>
+        <div class="var-controls"><button type="button" id="pl-start" title="Start">⏮</button><button type="button" id="pl-prev" title="Back">◀</button><button type="button" id="pl-next" title="Forward">▶</button><button type="button" id="pl-end" title="End">⏭</button></div>
         <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div><button id="return-current" hidden>Return to current position</button></section>
         <div class="student-game-actions">
           <button id="takeback" disabled>↶ Take Back</button>
@@ -379,7 +380,30 @@ function play(ex, name, mode, skill) {
     movable: { free: false, events: { after: (from, to) => { void onMove(from, to); } } }
   });
 
+  let shown = null; // null = live position, otherwise number of moves shown
+  function showAt(n) {
+    n = Math.max(0, Math.min(history.length, n));
+    if (n === history.length) {
+      const m = history.at(-1)?.move;
+      sync(m ? [m.from, m.to] : undefined);
+      msg('Back to the current position.');
+      return;
+    }
+    shown = n;
+    const m = n ? history[n - 1].move : null;
+    const pos = new Chess(m ? m.after : ex.fen);
+    cg.set({ fen: pos.fen(), turnColor: colorName(pos.turn()), check: pos.isCheck(), lastMove: m ? [m.from, m.to] : [], movable: { color: undefined, dests: new Map() } });
+    $('#return-current').hidden = false;
+    msg(m ? `Viewing position after ${Math.floor((n - 1) / 2) + 1}${(n - 1) % 2 ? '…' : '.'} ${m.san}.` : 'Viewing the starting position.');
+  }
+  $('#pl-start').onclick = () => showAt(0);
+  $('#pl-prev').onclick = () => showAt((shown ?? history.length) - 1);
+  $('#pl-next').onclick = () => { if (shown !== null) showAt(shown + 1); };
+  $('#pl-end').onclick = () => { if (shown !== null) showAt(history.length); };
+
   const sync = (last) => {
+    shown = null;
+    $('#return-current').hidden = true;
     const mine = (selfPlay || ch.turn() === me) && !ch.isGameOver() && !busy;
     cg.set({
       fen: ch.fen(), turnColor: colorName(ch.turn()), check: ch.isCheck(),
@@ -404,14 +428,7 @@ function play(ex, name, mode, skill) {
     }
     box.innerHTML = rows.join('');
     box.querySelectorAll('.student-move-button').forEach((b) => {
-      b.onclick = () => {
-        const index = Number(b.dataset.index);
-        const entry = moves[index];
-        if (!entry) return;
-        cg.set({ fen: entry.move.after, lastMove: [entry.move.from, entry.move.to], movable: { color: undefined, dests: new Map() } });
-        $('#return-current').hidden = false;
-        $('#msg').textContent = `Viewing position after ${Math.floor(index / 2) + 1}${index % 2 ? '…' : '.'} ${entry.move.san}.`;
-      };
+      b.onclick = () => showAt(Number(b.dataset.index) + 1);
     });
   }
 
@@ -809,13 +826,33 @@ async function listExercises() {
 
 let watchedStudent = '';
 async function results(ex) {
-  $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label><div class="row"><div id="vb" class="board small"></div><div id="att">Loading…</div></div>`;
+  $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label><div class="row"><div><div id="vb" class="board small"></div><div class="var-controls"><button type="button" id="at-start" title="Start">⏮</button><button type="button" id="at-prev" title="Back">◀</button><button type="button" id="at-next" title="Forward">▶</button><button type="button" id="at-end" title="End">⏭</button></div></div><div id="att">Loading…</div></div>`;
   const view = Chessground($('#vb'), { fen: ex.fen, viewOnly: true });
   const rows = [];
   const picker = $('#watch-student');
   // Show the chosen student's latest position on the board.
+  let cursor = null; // { id: attempt id, i: move index, -1 = start }
+  const movesOf = (id) => rows.filter((r) => r.attempt_id === id && r.action !== 'undo');
+  const latestId = () => rows.filter((r) => !watchedStudent || r.student === watchedStudent).at(-1)?.attempt_id;
+  const showMove = (id, i) => {
+    const moves = movesOf(id);
+    i = Math.max(-1, Math.min(moves.length - 1, i));
+    cursor = { id, i };
+    view.set({ fen: i < 0 ? ex.fen : moves[i].fen_after });
+  };
+  const step = (to) => {
+    const id = cursor?.id || latestId();
+    if (!id) return;
+    const end = movesOf(id).length - 1;
+    showMove(id, to(cursor ? cursor.i : end, end));
+  };
+  $('#at-start').onclick = () => step(() => -1);
+  $('#at-prev').onclick = () => step((i) => i - 1);
+  $('#at-next').onclick = () => step((i) => i + 1);
+  $('#at-end').onclick = () => step((i, end) => end);
   const follow = () => {
     if (!watchedStudent) return;
+    cursor = null;
     const last = rows.filter((r) => r.student === watchedStudent).at(-1);
     view.set({ fen: last?.fen_after || ex.fen });
   };
@@ -832,14 +869,14 @@ async function results(ex) {
       const moveRows = [];
       for (let i = 0; i < moves.length; i += 2) {
         const number = Math.floor(i / 2) + 1;
-        const button = (m) => m ? `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-fen="${esc(m.fen_after)}">${esc(m.san)}</button>` : '<span></span>';
+        const button = (m) => m ? `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-id="${esc(m.attempt_id)}" data-i="${moves.indexOf(m)}">${esc(m.san)}</button>` : '<span></span>';
         moveRows.push(`<div class="teacher-move-row"><b>${number}.</b>${button(moves[i])}${button(moves[i + 1])}</div>`);
       }
       return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small><div class="teacher-move-list">${moveRows.join('')}</div>${undos.length ? `<div class="undo-summary">↶ ${undos.length} take-back event(s)</div>` : ''}</div>`;
     }).join('') || (watchedStudent ? 'No attempts from this student on this exercise yet.' : 'No attempts yet.');
-    document.querySelectorAll('.mv').forEach((b) => (b.onclick = () => view.set({ fen: b.dataset.fen })));
+    document.querySelectorAll('.mv').forEach((b) => (b.onclick = () => showMove(b.dataset.id, Number(b.dataset.i))));
   };
-  picker.onchange = () => { watchedStudent = picker.value; view.set({ fen: ex.fen }); draw(); follow(); };
+  picker.onchange = () => { watchedStudent = picker.value; cursor = null; view.set({ fen: ex.fen }); draw(); follow(); };
   const { data } = await sb.from('moves').select('*').eq('exercise_id', ex.id).order('created_at');
   rows.push(...(data || [])); draw(); follow();
   if (chan) sb.removeChannel(chan);
