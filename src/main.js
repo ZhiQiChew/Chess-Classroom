@@ -167,7 +167,7 @@ async function student() {
       const past = document.createElement('button');
       past.textContent = 'My attempts';
       past.onclick = () => myAttempts(ex, session.user.id);
-      row.append(past);
+      if (selectedSection !== 'opening') row.append(past);
       grid.append(row);
       });
     });
@@ -387,7 +387,7 @@ function play(ex, name, mode, skill) {
     $('#takeback').disabled = busy || history.length < undoCount();
   };
 
-  const record = !(mode === 'study' && (ex.section || 'opening') === 'opening');
+  const record = (ex.section || 'opening') !== 'opening'; // Opening practice is never saved
 
   // Move rows are immutable. Undo is recorded as a separate event that points
   // to the move being reversed, preserving the complete attempt history.
@@ -883,7 +883,8 @@ async function listExercises() {
         if (error) { alert('Could not move the exercise: ' + error.message); placeSelect.value = current; placeSelect.disabled = false; }
         else listExercises();
       };
-      row.querySelector('.o').onclick = () => results(ex);
+      if (section === 'opening') row.querySelector('.o').remove();
+      else row.querySelector('.o').onclick = () => results(ex);
       row.querySelector('.v').onclick = () => variationEditor(ex);
       row.querySelector('.d').onclick = async () => {
         if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }
