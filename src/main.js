@@ -164,12 +164,44 @@ async function student() {
         vb.onclick = () => { const n = needName(); if (n) variationViewer(ex, vars, n); };
         row.append(vb);
       }
+      const past = document.createElement('button');
+      past.textContent = 'My attempts';
+      past.onclick = () => myAttempts(ex, session.user.id);
+      row.append(past);
       grid.append(row);
       });
     });
   };
   list.querySelectorAll('.section-tab').forEach((b) => { b.onclick = () => { selectedSection = b.dataset.section; renderSection(); }; });
   renderSection();
+}
+
+async function myAttempts(ex, userId) {
+  app.innerHTML = `<p><button id="back">Back</button></p><h2>My attempts: ${esc(ex.title)}</h2>
+    <div><div id="my-board" class="board small"></div><div class="var-controls"><button id="my-start" title="Start">⏮</button><button id="my-prev" title="Back">◀</button><button id="my-next" title="Forward">▶</button><button id="my-end" title="End">⏭</button></div></div><div id="my-list">Loading…</div>`;
+  $('#back').onclick = student;
+  const view = Chessground($('#my-board'), { fen: ex.fen, viewOnly: true, orientation: ex.student_color || 'white' });
+  const box = $('#my-list');
+  const { data, error } = await sb.from('moves').select('*').eq('exercise_id', ex.id).eq('user_id', userId).order('created_at').order('id');
+  if (!box.isConnected) return;
+  if (error) { box.textContent = 'Could not load your attempts: ' + error.message; return; }
+  const attempts = {};
+  data.filter((m) => m.action !== 'undo').forEach((m) => (attempts[m.attempt_id] ||= []).push(m));
+  const list = Object.values(attempts).reverse(); // newest first
+  if (!list.length) { box.textContent = 'No saved attempts yet.'; return; }
+  box.innerHTML = list.map((moves, a) => `<p><small>${new Date(moves[0].created_at).toLocaleString()}</small><br>${moves.map((m, i) => `<button class="mv" data-a="${a}" data-i="${i}">${esc(m.san)}</button>`).join(' ')}</p>`).join('');
+  let a = 0, i = list[0].length - 1;
+  const show = (nextA, nextI) => {
+    a = nextA;
+    i = Math.max(-1, Math.min(list[a].length - 1, nextI));
+    view.set({ fen: i < 0 ? ex.fen : list[a][i].fen_after });
+  };
+  box.querySelectorAll('.mv').forEach((b) => (b.onclick = () => show(Number(b.dataset.a), Number(b.dataset.i))));
+  $('#my-start').onclick = () => show(a, -1);
+  $('#my-prev').onclick = () => show(a, i - 1);
+  $('#my-next').onclick = () => show(a, i + 1);
+  $('#my-end').onclick = () => show(a, Infinity);
+  show(a, i);
 }
 
 function studentRegister() {
@@ -355,10 +387,13 @@ function play(ex, name, mode, skill) {
     $('#takeback').disabled = busy || history.length < undoCount();
   };
 
+  const record = !(mode === 'study' && (ex.section || 'opening') === 'opening');
+
   // Move rows are immutable. Undo is recorded as a separate event that points
   // to the move being reversed, preserving the complete attempt history.
   async function logMove(p, san, fen, correct, isAuto = false) {
     const moveKey = crypto.randomUUID();
+    if (!record) return moveKey;
     const row = {
       attempt_id: attempt, exercise_id: ex.id, student: name, ply: p,
       san, fen_after: fen, correct, engine: isAuto,
@@ -373,6 +408,7 @@ function play(ex, name, mode, skill) {
   }
 
   async function recordUndo(entry) {
+    if (!record) return;
     const { error } = await sb.from('moves').insert({
       attempt_id: attempt, exercise_id: ex.id, student: name,
       ply: history.length, san: 'UNDO', fen_after: ch.fen(),
