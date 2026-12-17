@@ -22,40 +22,80 @@ const dests = (ch) => {
 
 if (location.hash === '#teacher') teacher(); else student();
 
+/* ---------------- Engine (Stockfish in a web worker) ---------------- */
+let sf;
+function bestMove(fen, skill) {
+  if (!sf) { sf = new Worker(import.meta.env.BASE_URL + 'stockfish.js'); sf.postMessage('uci'); }
+  return new Promise((resolve) => {
+    const on = (e) => {
+      const m = /^bestmove (\S+)/.exec(String(e.data));
+      if (m) { sf.removeEventListener('message', on); resolve(m[1]); }
+    };
+    sf.addEventListener('message', on);
+    sf.postMessage(`setoption name Skill Level value ${skill}`);
+    sf.postMessage(`position fen ${fen}`);
+    sf.postMessage('go movetime 700');
+  });
+}
+
 /* ---------------- Student ---------------- */
 async function student() {
-  app.innerHTML = `<h1>Chess practice</h1><label>Your name <input id="name" maxlength="40"></label><div id="list">Loading…</div>`;
+  app.innerHTML = `<h1>Chess practice</h1>
+    <label>Your name <input id="name" maxlength="40"></label><br>
+    <label>Engine level <select id="lvl"><option value="1">Beginner</option><option value="5" selected>Easy</option><option value="10">Medium</option><option value="16">Hard</option><option value="20">Maximum</option></select></label>
+    <div id="list">Loading…</div>`;
   $('#name').value = localStorage.getItem('name') || '';
   const { data, error } = await sb.from('exercises').select('*').order('created_at');
   const list = $('#list');
   if (error) return (list.textContent = error.message);
   list.innerHTML = data.length ? '' : 'No exercises yet.';
   data.forEach((ex) => {
-    const b = document.createElement('button');
-    b.textContent = ex.title;
-    b.onclick = () => {
-      const n = $('#name').value.trim();
-      if (!n) return $('#name').focus();
-      localStorage.setItem('name', n);
-      play(ex, n);
-    };
-    list.append(b);
+    const row = document.createElement('div');
+    row.innerHTML = `<b>${esc(ex.title)}</b> `;
+    [['Study line', 'study'], ['Play vs engine', 'engine']].forEach(([label, mode]) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = () => {
+        const n = $('#name').value.trim();
+        if (!n) return $('#name').focus();
+        localStorage.setItem('name', n);
+        play(ex, n, mode, +$('#lvl').value);
+      };
+      row.append(b);
+    });
+    list.append(row);
   });
 }
 
-function play(ex, name) {
-  const ch = new Chess(ex.fen), me = ch.turn(), attempt = crypto.randomUUID(), sol = ex.solution || [];
+function play(ex, name, mode, skill) {
+  const vsEngine = mode === 'engine';
+  const ch = new Chess(ex.fen), me = ch.turn(), attempt = crypto.randomUUID(), sol = vsEngine ? [] : ex.solution || [];
   let ply = 0, busy = false;
-  app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2><p>You play ${colorName(me)}.</p><div id="board" class="board"></div><p id="msg"></p>`;
+  app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2><p>You play ${colorName(me)}${vsEngine ? ' against the engine' : ''}.</p><div id="board" class="board"></div><p id="msg"></p>`;
   $('#back').onclick = student;
   const msg = (t) => ($('#msg').textContent = t);
+  const log = (p, san, fen, correct, engine) =>
+    sb.from('moves').insert({ attempt_id: attempt, exercise_id: ex.id, student: name, ply: p, san, fen_after: fen, correct, ...(engine ? { engine: true } : {}) })
+      .then(({ error }) => { if (error) msg('Could not save your move: ' + error.message); });
   const cg = Chessground($('#board'), { fen: ch.fen(), orientation: colorName(me), movable: { free: false, events: { after: onMove } } });
   const sync = (last) => {
     const mine = ch.turn() === me && !ch.isGameOver() && !busy;
     cg.set({ fen: ch.fen(), turnColor: colorName(ch.turn()), check: ch.inCheck(), lastMove: last,
       movable: { color: mine ? colorName(me) : undefined, dests: mine ? dests(ch) : new Map() } });
   };
+  const end = () => msg(ch.isCheckmate() ? (ch.turn() === me ? 'Checkmate — you lost.' : 'Checkmate — you win!') : 'Game over — draw.');
   sync();
+  if (vsEngine && ch.turn() !== me) engineReply();
+
+  async function engineReply() {
+    busy = true; sync(); msg('Engine is thinking…');
+    const uci = await bestMove(ch.fen(), skill);
+    const r = ch.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    log(ply, r.san, ch.fen(), null, true); ply++;
+    busy = false; sync([r.from, r.to]);
+    if (ch.isGameOver()) end(); else msg('Your move.');
+  }
+
   function onMove(from, to) {
     let promotion;
     if (ch.get(from).type === 'p' && (to[1] === '8' || to[1] === '1'))
@@ -63,7 +103,7 @@ function play(ex, name) {
     let mv;
     try { mv = ch.move({ from, to, promotion }); } catch { return sync(); }
     const ok = sol.length ? mv.san === sol[ply] : null;
-    sb.from('moves').insert({ attempt_id: attempt, exercise_id: ex.id, student: name, ply, san: mv.san, fen_after: ch.fen(), correct: ok });
+    log(ply, mv.san, ch.fen(), ok);
     ply++;
     if (ok === false) {
       busy = true; sync([from, to]); msg('Not the study move — try again.');
@@ -71,7 +111,8 @@ function play(ex, name) {
       return;
     }
     sync([from, to]);
-    if (ch.isGameOver()) return msg(ch.isCheckmate() ? 'Checkmate!' : 'Game over.');
+    if (ch.isGameOver()) return end();
+    if (vsEngine) return engineReply();
     if (ok === true && ply >= sol.length) return msg('Line complete — well done!');
     if (ok === true) {
       msg('Correct!'); busy = true; sync([from, to]);
@@ -155,7 +196,7 @@ async function results(ex) {
     $('#att').innerHTML = Object.values(g).reverse().map((a) => {
       a.sort((x, y) => x.ply - y.ply);
       return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small><div>${
-        a.map((m) => `<button class="mv ${m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-fen="${esc(m.fen_after)}">${esc(m.san)}</button>`).join('')}</div></div>`;
+        a.map((m) => `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-fen="${esc(m.fen_after)}">${esc(m.san)}</button>`).join('')}</div></div>`;
     }).join('') || 'No attempts yet.';
     document.querySelectorAll('.mv').forEach((b) => (b.onclick = () => view.set({ fen: b.dataset.fen })));
   };
