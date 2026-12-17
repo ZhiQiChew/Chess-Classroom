@@ -1,0 +1,12 @@
+{
+  "name": "chess-classroom",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite", "build": "vite build" },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "chess.js": "^1.0.0",
+    "chessground": "^9.0.0"
+  },
+  "devDependencies": { "vite": "^5.4.0" }
+}
