@@ -97,6 +97,13 @@ async function student() {
   try { role = await currentRole(); } catch (e) { app.textContent = 'Could not verify account permissions: ' + e.message; return; }
   if (role !== 'student') { app.innerHTML = `<h1>Access denied</h1><p>This account is not authorised for the student portal.</p><a href="#/teacher-login">Teacher login</a> <button id="switch-login">Sign out</button>`; $('#switch-login').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; }; return; }
   const email = session.user.email || '';
+  const { data: account } = await sb.from('user_roles').select('approved').eq('user_id', session.user.id).maybeSingle();
+  if (account?.approved === false) {
+    app.innerHTML = `<main class="auth-card"><h1>Waiting for approval</h1><p>Your teacher needs to approve ${esc(email)} before you can practise.</p><button id="check-approval">Check again</button> <button id="switch-login">Sign out</button></main>`;
+    $('#check-approval').onclick = student;
+    $('#switch-login').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; };
+    return;
+  }
   app.innerHTML = `<h1>Chess practice</h1>
     <p>Signed in as ${esc(email)} <button id="student-out">Sign out</button></p>
     <label>Your name <input id="name" maxlength="40"></label><br>
@@ -169,7 +176,7 @@ function studentRegister() {
   app.innerHTML = `<main class="auth-card">
     <p class="auth-eyebrow">CHESS CLASSROOM</p>
     <h1>Create your student account</h1>
-    <p>Register with your email to start practising. Your account will automatically receive student access.</p>
+    <p>Register with your email to start practising. Your teacher will need to approve your account before you can practise.</p>
     <form id="student-register-form">
       <label>Full name<input id="register-name" type="text" maxlength="60" autocomplete="name" placeholder="Your full name" required></label>
       <label>Email address<input id="register-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
@@ -690,6 +697,7 @@ async function teacher() {
     return;
   }
   app.innerHTML = `<h1>Teacher</h1><button id="out">Sign out</button>
+    <h2>Student accounts</h2><div id="students">Loading…</div>
     <h2>Import from a Lichess study</h2>
     <label>Section <select id="exercise-section"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select></label>
     <label>Subsection <select id="exercise-subsection"></select></label><br>
@@ -699,6 +707,7 @@ async function teacher() {
     <h2>Exercises</h2><div id="exs"></div><div id="res"></div>`;
   $('#out').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
   $('#exercise-section').onchange = fillImportSubsections;
+  listStudents();
   $('#imp').onclick = async () => {
     const imsg = $('#imsg'); imsg.textContent = 'Importing…';
     try {
@@ -729,6 +738,30 @@ async function teacher() {
     } catch (e) { imsg.textContent = e.message; }
   };
   listExercises();
+}
+
+async function listStudents() {
+  const box = $('#students');
+  const { data, error } = await sb.rpc('list_students');
+  if (!box.isConnected) return;
+  if (error) { box.innerHTML = `<p class="muted">Approval is not set up (${esc(error.message)}). Run supabase-student-approval-migration.sql.</p>`; return; }
+  const waiting = data.filter((st) => !st.approved).length;
+  box.innerHTML = `<p>${waiting} waiting for approval <button id="refresh-students">Refresh</button></p>`
+    + data.map((st) => `<div class="exercise-row" data-id="${st.user_id}"><b>${esc(st.full_name || st.email)}</b><span class="exercise-side-label">${esc(st.email)}</span>${st.approved ? '<button data-act="revoke">Remove access</button>' : '<button data-act="approve">Approve</button><button data-act="reject">Reject</button>'}</div>`).join('');
+  $('#refresh-students').onclick = listStudents;
+  box.querySelectorAll('button[data-act]').forEach((b) => {
+    b.onclick = async () => {
+      const id = b.closest('[data-id]').dataset.id, act = b.dataset.act;
+      if (act === 'reject' && !confirm('Reject and delete this account?')) return;
+      if (act === 'revoke' && !confirm('Remove this student’s access?')) return;
+      b.disabled = true;
+      const { error: actError } = act === 'reject'
+        ? await sb.rpc('reject_student', { student_id: id })
+        : await sb.rpc('set_student_approval', { student_id: id, is_approved: act === 'approve' });
+      if (actError) alert('Could not update the student: ' + actError.message);
+      listStudents();
+    };
+  });
 }
 
 async function listExercises() {
