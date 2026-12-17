@@ -74,7 +74,6 @@ async function student() {
   app.innerHTML = `<h1>Chess practice</h1>
     <p>Signed in as ${esc(email)} <button id="student-out">Sign out</button></p>
     <label>Your name <input id="name" maxlength="40"></label><br>
-    <label>Engine level <select id="lvl"><option value="1">Beginner</option><option value="5" selected>Easy</option><option value="10">Medium</option><option value="16">Hard</option><option value="20">Maximum</option></select></label>
     <div id="list">Loading…</div>`;
   $('#student-out').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; };
   $('#name').value = localStorage.getItem('name') || '';
@@ -97,17 +96,27 @@ async function student() {
     exercises.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row';
-      row.innerHTML = `<b>${esc(ex.title)}</b> `;
+      row.innerHTML = `<b>${esc(ex.title)}</b><span class="exercise-side-label">You play ${esc(ex.student_color || 'white')}</span>`;
       const modes = [['Study line', 'study'], ['Play both sides', 'self']];
       if (selectedSection !== 'opening') modes.splice(1, 0, ['Play vs engine', 'engine']);
       modes.forEach(([modeLabel, mode]) => {
+        if (mode === 'engine') {
+          const level = document.createElement('select');
+          level.className = 'exercise-engine-level';
+          level.setAttribute('aria-label', `Engine difficulty for ${ex.title}`);
+          level.innerHTML = '<option value="1">Beginner</option><option value="5" selected>Easy</option><option value="10">Medium</option><option value="16">Hard</option><option value="20">Maximum</option>';
+          row.append(level);
+          row.dataset.engineLevelControl = 'true';
+          row._engineLevel = level;
+        }
         const b = document.createElement('button');
         b.textContent = modeLabel;
         b.onclick = () => {
           const n = $('#name').value.trim();
           if (!n) return $('#name').focus();
           localStorage.setItem('name', n);
-          play(ex, n, mode, +$('#lvl').value);
+          const skill = mode === 'engine' ? Number(row._engineLevel?.value || 5) : 5;
+          play(ex, n, mode, skill);
         };
         row.append(b);
       });
@@ -205,7 +214,7 @@ function studentLogin() {
 function play(ex, name, mode, skill) {
   const vsEngine = mode === 'engine';
   const selfPlay = mode === 'self';
-  const ch = new Chess(ex.fen), me = ch.turn();
+  const ch = new Chess(ex.fen), me = ex.student_color === 'black' ? 'b' : 'w';
   const attempt = crypto.randomUUID();
   const sol = (vsEngine || selfPlay) ? [] : ex.solution || [];
   let busy = false, ply = 0, autoTimer = null;
@@ -394,6 +403,25 @@ function play(ex, name, mode, skill) {
     });
   }
 
+  async function playStudyReply() {
+    if (busy || selfPlay || vsEngine || ch.turn() === me || ply >= sol.length) return;
+    busy = true; sync(); msg('Study line reply…');
+    autoTimer = setTimeout(async () => {
+      autoTimer = null;
+      try {
+        const r = ch.move(sol[ply]);
+        const autoId = await logMove(ply, r.san, ch.fen(), true, true);
+        history.push({ move: { ...r, after: ch.fen() }, moveId: autoId, isAuto: true });
+        ply = history.length;
+        busy = false; sync([r.from, r.to]);
+        if (ply >= sol.length) msg('Line complete — well done!');
+        else msg('Your turn.');
+      } catch {
+        busy = false; sync(); msg('Could not play the next study move.');
+      }
+    }, 500);
+  }
+
   async function onMove(from, to) {
     if (busy) return sync();
     let promotion;
@@ -431,21 +459,8 @@ function play(ex, name, mode, skill) {
 
     if (ok === true && ply >= sol.length) return msg('Line complete — well done!');
     if (ok === true) {
-      busy = true; sync([from, to]); msg('Correct!');
-      autoTimer = setTimeout(async () => {
-        autoTimer = null;
-        try {
-          const r = ch.move(sol[ply]);
-          const autoId = await logMove(ply, r.san, ch.fen(), true, true);
-          history.push({ move: { ...r, after: ch.fen() }, moveId: autoId, isAuto: true });
-          ply = history.length;
-          busy = false; sync([r.from, r.to]);
-          if (ply >= sol.length) msg('Line complete — well done!');
-        } catch {
-          busy = false; sync();
-          msg('Could not play the next study move.');
-        }
-      }, 500);
+      msg('Correct!');
+      playStudyReply();
     } else {
       msg('Your move has been recorded.');
     }
@@ -453,6 +468,7 @@ function play(ex, name, mode, skill) {
 
   sync();
   if (vsEngine && ch.turn() !== me) void engineReply();
+  else if (!vsEngine && !selfPlay && ch.turn() !== me) playStudyReply();
 }
 
 /* ---------------- Teacher ---------------- */
@@ -538,8 +554,17 @@ async function listExercises() {
   exercises.forEach((ex) => {
     const row = document.createElement('div');
     row.className = 'teacher-exercise-card';
-    row.innerHTML = `<button class="o">${esc(ex.title)}</button><select class="exercise-section-select" aria-label="Section for ${esc(ex.title)}"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select><button class="d">Delete</button>`;
+    row.innerHTML = `<button class="o">${esc(ex.title)}</button><select class="exercise-section-select" aria-label="Section for ${esc(ex.title)}"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><button class="d">Delete</button>`;
     const sectionSelect = row.querySelector('.exercise-section-select');
+    const sideSelect = row.querySelector('.exercise-side-select');
+    sideSelect.value = ex.student_color || 'white';
+    sideSelect.onchange = async () => {
+      sideSelect.disabled = true;
+      const { error } = await sb.from('exercises').update({ student_color: sideSelect.value }).eq('id', ex.id);
+      sideSelect.disabled = false;
+      if (error) { alert('Could not update the student side: ' + error.message); sideSelect.value = ex.student_color || 'white'; }
+      else ex.student_color = sideSelect.value;
+    };
     sectionSelect.value = ex.section || 'opening';
     sectionSelect.onchange = async () => {
       sectionSelect.disabled = true;

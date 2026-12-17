@@ -198,3 +198,17 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
   .exercise-row b, .teacher-exercise-card .o { flex: 1 0 100%; }
   .teacher-exercise-card .exercise-section-select { flex: 1 1 130px; width: auto; }
 }
+
+/* v13: per-exercise student colour and engine difficulty controls */
+.exercise-side-label { flex: 0 0 auto; color: var(--muted, #66756b); font-size: .82rem; white-space: nowrap; }
+.exercise-engine-level { flex: 0 0 116px; width: 116px; min-width: 0; margin: 0; padding: 8px 7px; }
+.exercise-row { flex-wrap: wrap; }
+.teacher-exercise-card .exercise-side-select { flex: 0 0 142px; width: 142px; min-width: 0; margin: 0; }
+@media (max-width: 640px) {
+  .exercise-row { align-items: stretch; }
+  .exercise-row b { flex: 1 0 100%; }
+  .exercise-side-label { flex: 1 0 100%; }
+  .exercise-engine-level { flex: 1 1 120px; width: auto; }
+  .exercise-row button { flex: 1 1 auto; }
+  .teacher-exercise-card .exercise-side-select { flex: 1 1 130px; width: auto; }
+}
