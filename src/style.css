@@ -519,3 +519,31 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
   #students .student-class-select-label { grid-column: 1; }
   #students .student-account-row button { grid-column: 2; justify-self: end; }
 }
+
+
+/* v32: keep all student-row actions visible while retaining compact row height */
+#students .student-account-row {
+  height: auto;
+  min-height: 48px;
+  overflow: visible;
+  grid-template-columns: minmax(130px, 1fr) auto auto auto;
+  align-items: center;
+}
+#students .student-account-row button {
+  display: inline-flex;
+  visibility: visible;
+  opacity: 1;
+  position: static;
+  flex: 0 0 auto;
+}
+@media (max-width: 640px) {
+  #students .student-account-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    height: auto;
+    min-height: 48px;
+    overflow: visible;
+  }
+  #students .student-account-info { grid-column: 1 / -1; }
+  #students .student-class-select-label { grid-column: 1; }
+  #students .student-account-row button { grid-column: auto; justify-self: end; }
+}
