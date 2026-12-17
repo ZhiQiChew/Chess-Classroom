@@ -69,59 +69,154 @@ async function student() {
 
 function play(ex, name, mode, skill) {
   const vsEngine = mode === 'engine';
-  const ch = new Chess(ex.fen), me = ch.turn(), attempt = crypto.randomUUID(), sol = vsEngine ? [] : ex.solution || [];
-  let ply = 0, busy = false;
-  app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2><p>You play ${colorName(me)}${vsEngine ? ' against the engine' : ''}.</p><div id="board" class="board"></div><p id="msg"></p>`;
+  const ch = new Chess(ex.fen), me = ch.turn();
+  const attempt = crypto.randomUUID();
+  const sol = vsEngine ? [] : ex.solution || [];
+  let busy = false, ply = 0, autoTimer = null;
+  // One entry per actual board move. Undo removes the latest ply only.
+  const history = [];
+
+  app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2>
+    <p>You play ${colorName(me)}${vsEngine ? ' against the engine' : ''}.</p>
+    <div id="board" class="board"></div>
+    <p id="msg"></p>
+    <button id="takeback" disabled>↶ Take Back</button>
+    <button id="retry">Retry</button>`;
   $('#back').onclick = student;
+  $('#retry').onclick = () => {
+    if (confirm('Start a new attempt? Your previous attempt will be kept for your teacher.')) {
+      play(ex, name, mode, skill);
+    }
+  };
+
   const msg = (t) => ($('#msg').textContent = t);
-  const log = (p, san, fen, correct, engine) =>
-    sb.from('moves').insert({ attempt_id: attempt, exercise_id: ex.id, student: name, ply: p, san, fen_after: fen, correct, ...(engine ? { engine: true } : {}) })
-      .then(({ error }) => { if (error) msg('Could not save your move: ' + error.message); });
-  const cg = Chessground($('#board'), { fen: ch.fen(), orientation: colorName(me), movable: { free: false, events: { after: onMove } } });
+  const updateButtons = () => {
+    $('#takeback').disabled = busy || history.length === 0;
+  };
+
+  // Move rows are immutable. Undo is recorded as a separate event that points
+  // to the move being reversed, preserving the complete attempt history.
+  async function logMove(p, san, fen, correct, isAuto = false) {
+    const moveKey = crypto.randomUUID();
+    const row = {
+      attempt_id: attempt, exercise_id: ex.id, student: name, ply: p,
+      san, fen_after: fen, correct, engine: isAuto,
+      action: 'move', move_key: moveKey
+    };
+    const { error } = await sb.from('moves').insert(row);
+    if (error) {
+      msg('Could not save your move: ' + error.message);
+      return null;
+    }
+    return moveKey;
+  }
+
+  async function recordUndo(entry) {
+    const { error } = await sb.from('moves').insert({
+      attempt_id: attempt, exercise_id: ex.id, student: name,
+      ply: history.length, san: 'UNDO', fen_after: ch.fen(),
+      correct: null, engine: false, action: 'undo',
+      target_move_key: entry.moveId
+    });
+    if (error) msg('Board updated, but the take-back event could not be saved: ' + error.message);
+  }
+
+  const cg = Chessground($('#board'), {
+    fen: ch.fen(), orientation: colorName(me),
+    movable: { free: false, events: { after: (from, to) => { void onMove(from, to); } } }
+  });
+
   const sync = (last) => {
     const mine = ch.turn() === me && !ch.isGameOver() && !busy;
-    cg.set({ fen: ch.fen(), turnColor: colorName(ch.turn()), check: ch.inCheck(), lastMove: last,
-      movable: { color: mine ? colorName(me) : undefined, dests: mine ? dests(ch) : new Map() } });
+    cg.set({
+      fen: ch.fen(), turnColor: colorName(ch.turn()), check: ch.isCheck(),
+      lastMove: last,
+      movable: { color: mine ? colorName(me) : undefined, dests: mine ? dests(ch) : new Map() }
+    });
+    updateButtons();
   };
-  const end = () => msg(ch.isCheckmate() ? (ch.turn() === me ? 'Checkmate — you lost.' : 'Checkmate — you win!') : 'Game over — draw.');
-  sync();
-  if (vsEngine && ch.turn() !== me) engineReply();
+
+  async function undoOne() {
+    if (busy || !history.length) return;
+    if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+    const entry = history.pop();
+    ch.undo();
+    ply = history.length;
+    sync();
+    await recordUndo(entry);
+    msg('Move taken back. You can continue from this position.');
+    sync();
+  }
+
+  $('#takeback').onclick = () => { void undoOne(); };
+
+  const end = () => msg(ch.isCheckmate()
+    ? (ch.turn() === me ? 'Checkmate — you lost.' : 'Checkmate — you win!')
+    : 'Game over — draw.');
 
   async function engineReply() {
     busy = true; sync(); msg('Engine is thinking…');
-    const uci = await bestMove(ch.fen(), skill);
-    const r = ch.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
-    log(ply, r.san, ch.fen(), null, true); ply++;
-    busy = false; sync([r.from, r.to]);
-    if (ch.isGameOver()) end(); else msg('Your move.');
+    try {
+      const uci = await bestMove(ch.fen(), skill);
+      const r = ch.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+      const id = await logMove(ply, r.san, ch.fen(), null, true);
+      history.push({ move: r, moveId: id });
+      ply = history.length;
+      busy = false; sync([r.from, r.to]);
+      if (ch.isGameOver()) end(); else msg('Your move.');
+    } catch (e) {
+      busy = false; sync();
+      msg('Engine move failed: ' + e.message);
+    }
   }
 
-  function onMove(from, to) {
+  async function onMove(from, to) {
+    if (busy) return sync();
     let promotion;
-    if (ch.get(from).type === 'p' && (to[1] === '8' || to[1] === '1'))
+    if (ch.get(from)?.type === 'p' && (to[1] === '8' || to[1] === '1')) {
       promotion = (prompt('Promote to q, r, b or n?', 'q') || 'q')[0].toLowerCase();
+    }
     let mv;
     try { mv = ch.move({ from, to, promotion }); } catch { return sync(); }
+
+    busy = true; sync([from, to]);
     const ok = sol.length ? mv.san === sol[ply] : null;
-    log(ply, mv.san, ch.fen(), ok);
-    ply++;
+    const id = await logMove(ply, mv.san, ch.fen(), ok, false);
+    history.push({ move: mv, moveId: id });
+    ply = history.length;
+    busy = false; sync([from, to]);
+
     if (ok === false) {
-      busy = true; sync([from, to]); msg('Not the study move — try again.');
-      setTimeout(() => { ch.undo(); ply--; busy = false; sync(); }, 1000);
+      msg('Not the study move. Use Take Back to try another move.');
       return;
     }
-    sync([from, to]);
     if (ch.isGameOver()) return end();
     if (vsEngine) return engineReply();
+
     if (ok === true && ply >= sol.length) return msg('Line complete — well done!');
     if (ok === true) {
-      msg('Correct!'); busy = true; sync([from, to]);
-      setTimeout(() => {
-        const r = ch.move(sol[ply++]); busy = false; sync([r.from, r.to]);
-        if (ply >= sol.length) msg('Line complete — well done!');
+      busy = true; sync([from, to]); msg('Correct!');
+      autoTimer = setTimeout(async () => {
+        autoTimer = null;
+        try {
+          const r = ch.move(sol[ply]);
+          const autoId = await logMove(ply, r.san, ch.fen(), true, true);
+          history.push({ move: r, moveId: autoId });
+          ply = history.length;
+          busy = false; sync([r.from, r.to]);
+          if (ply >= sol.length) msg('Line complete — well done!');
+        } catch {
+          busy = false; sync();
+          msg('Could not play the next study move.');
+        }
       }, 500);
-    } else msg('');
+    } else {
+      msg('Your move has been recorded.');
+    }
   }
+
+  sync();
+  if (vsEngine && ch.turn() !== me) void engineReply();
 }
 
 /* ---------------- Teacher ---------------- */
@@ -195,8 +290,12 @@ async function results(ex) {
     rows.forEach((r) => (g[r.attempt_id] ||= []).push(r));
     $('#att').innerHTML = Object.values(g).reverse().map((a) => {
       a.sort((x, y) => x.ply - y.ply);
+      a.sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
       return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small><div>${
-        a.map((m) => `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-fen="${esc(m.fen_after)}">${esc(m.san)}</button>`).join('')}</div></div>`;
+        a.map((m) => m.action === 'undo'
+          ? `<span class="undo-event">↶ Took back a move</span>`
+          : `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-fen="${esc(m.fen_after)}">${esc(m.san)}</button>`
+        ).join('')}</div></div>`;
     }).join('') || 'No attempts yet.';
     document.querySelectorAll('.mv').forEach((b) => (b.onclick = () => view.set({ fen: b.dataset.fen })));
   };
