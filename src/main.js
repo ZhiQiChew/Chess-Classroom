@@ -20,6 +20,19 @@ const dests = (ch) => {
   return m;
 };
 
+// Turns a SAN list into labelled moves ("1.", "1…") starting from any FEN.
+function numbered(fen, moves) {
+  const parts = fen.split(' ');
+  let turn = parts[1] || 'w', num = Number(parts[5]) || 1;
+  return moves.map((san, i) => {
+    const white = turn === 'w';
+    const prefix = white ? `${num}.` : (i === 0 ? `${num}…` : '');
+    if (!white) num++;
+    turn = white ? 'b' : 'w';
+    return { san, prefix, idx: i + 1 };
+  });
+}
+
 function renderRoute() {
   const route = location.hash.replace(/^#/, '').replace(/\/$/, '') || '/';
   if (route === '/student-login') studentLogin();
@@ -48,8 +61,21 @@ function landing() {
 }
 
 /* ---------------- Engine (Stockfish in a web worker) ---------------- */
+// Eight levels, Level 1 (easiest) to Level 8 (strongest). Low levels combine
+// Stockfish's Skill Level with a shallow search depth and short thinking time.
+const ENGINE_LEVELS = [
+  { level: 1, name: 'Beginner',    skill: 0,  depth: 1,    time: 50 },
+  { level: 2, name: 'Novice',      skill: 2,  depth: 2,    time: 100 },
+  { level: 3, name: 'Casual',      skill: 5,  depth: 3,    time: 150 },
+  { level: 4, name: 'Club',        skill: 8,  depth: 5,    time: 250 },
+  { level: 5, name: 'Strong club', skill: 11, depth: 8,    time: 400 },
+  { level: 6, name: 'Advanced',    skill: 14, depth: 12,   time: 600 },
+  { level: 7, name: 'Expert',      skill: 17, depth: 16,   time: 800 },
+  { level: 8, name: 'Maximum',     skill: 20, depth: null, time: 1500 }
+];
 let sf;
-function bestMove(fen, skill) {
+function bestMove(fen, level) {
+  const L = ENGINE_LEVELS[Math.min(8, Math.max(1, Number(level) || 4)) - 1];
   if (!sf) { sf = new Worker(import.meta.env.BASE_URL + 'stockfish.js'); sf.postMessage('uci'); }
   return new Promise((resolve) => {
     const on = (e) => {
@@ -57,9 +83,9 @@ function bestMove(fen, skill) {
       if (m) { sf.removeEventListener('message', on); resolve(m[1]); }
     };
     sf.addEventListener('message', on);
-    sf.postMessage(`setoption name Skill Level value ${skill}`);
+    sf.postMessage(`setoption name Skill Level value ${L.skill}`);
     sf.postMessage(`position fen ${fen}`);
-    sf.postMessage('go movetime 700');
+    sf.postMessage(`go ${L.depth ? `depth ${L.depth} ` : ''}movetime ${L.time}`);
   });
 }
 
@@ -82,6 +108,9 @@ async function student() {
   if (error) return (list.textContent = error.message);
   if (!data.length) { list.textContent = 'No exercises yet.'; return; }
   const sections = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']];
+  const varsByEx = {};
+  const { data: vdata } = await sb.from('variations').select('*').order('created_at');
+  (vdata || []).forEach((v) => (varsByEx[v.exercise_id] ||= []).push(v));
   let selectedSection = 'opening';
   list.innerHTML = `<nav class="section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab" data-section="${key}">${label}</button>`).join('')}</nav><section class="exercise-section" id="section-exercises"><div class="exercise-grid" id="student-exercise-grid"></div></section>`;
   const renderSection = () => {
@@ -99,27 +128,30 @@ async function student() {
       row.innerHTML = `<b>${esc(ex.title)}</b><span class="exercise-side-label">You play ${esc(ex.student_color || 'white')}</span>`;
       const modes = [['Study line', 'study'], ['Play both sides', 'self']];
       if (selectedSection !== 'opening') modes.splice(1, 0, ['Play vs engine', 'engine']);
+      const needName = () => {
+        const n = $('#name').value.trim();
+        if (!n) { $('#name').focus(); return null; }
+        localStorage.setItem('name', n);
+        return n;
+      };
       modes.forEach(([modeLabel, mode]) => {
-        if (mode === 'engine') {
-          const level = document.createElement('select');
-          level.className = 'exercise-engine-level';
-          level.setAttribute('aria-label', `Engine difficulty for ${ex.title}`);
-          level.innerHTML = '<option value="1">Beginner</option><option value="5" selected>Easy</option><option value="10">Medium</option><option value="16">Hard</option><option value="20">Maximum</option>';
-          row.append(level);
-          row.dataset.engineLevelControl = 'true';
-          row._engineLevel = level;
-        }
         const b = document.createElement('button');
         b.textContent = modeLabel;
         b.onclick = () => {
-          const n = $('#name').value.trim();
-          if (!n) return $('#name').focus();
-          localStorage.setItem('name', n);
-          const skill = mode === 'engine' ? Number(row._engineLevel?.value || 5) : 5;
-          play(ex, n, mode, skill);
+          const n = needName();
+          if (!n) return;
+          if (mode === 'engine') engineSetup(ex, n);
+          else play(ex, n, mode, 4);
         };
         row.append(b);
       });
+      const vars = varsByEx[ex.id] || [];
+      if (vars.length) {
+        const vb = document.createElement('button');
+        vb.textContent = `Variations (${vars.length})`;
+        vb.onclick = () => { const n = needName(); if (n) variationViewer(ex, vars, n); };
+        row.append(vb);
+      }
       grid.append(row);
     });
   };
@@ -211,6 +243,57 @@ function studentLogin() {
   };
 }
 
+function engineSetup(ex, name) {
+  const side = ex.student_color === 'black' ? 'black' : 'white';
+  app.innerHTML = `<button id="back">← Back</button><h2>Play vs engine</h2>
+    <p>${esc(ex.title)} — you play ${side}. Choose the engine level: Level 1 is the easiest, Level 8 is the strongest.</p>
+    <div class="engine-levels">${ENGINE_LEVELS.map((l) => `<button type="button" class="engine-level" data-level="${l.level}"><b>Level ${l.level}</b><span>${l.name}</span></button>`).join('')}</div>`;
+  $('#back').onclick = student;
+  app.querySelectorAll('.engine-level').forEach((b) => { b.onclick = () => play(ex, name, 'engine', Number(b.dataset.level)); });
+}
+
+function variationViewer(ex, vars, name) {
+  const side = ex.student_color === 'black' ? 'black' : 'white';
+  const options = [];
+  if (ex.solution?.length) options.push({ name: 'Main line', moves: ex.solution });
+  vars.forEach((v) => options.push({ name: v.name, moves: v.moves }));
+  let current = options[0], pos = 0, ch = new Chess(ex.fen);
+  app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)} — variations</h2>
+    <div class="student-game-layout">
+      <div class="board-wrap"><div id="board" class="board"></div></div>
+      <aside class="student-game-sidebar">
+        <label>Variation <select id="vsel">${options.map((o, i) => `<option value="${i}">${esc(o.name)}</option>`).join('')}</select></label>
+        <div class="var-controls"><button type="button" id="vstart" title="Start">⏮</button><button type="button" id="vprev" title="Back">◀</button><button type="button" id="vnext" title="Forward">▶</button><button type="button" id="vend" title="End">⏭</button></div>
+        <div id="vmoves" class="var-moves"></div>
+        <button type="button" id="vplay">Practise this line</button>
+      </aside>
+    </div>`;
+  const cg = Chessground($('#board'), { fen: ex.fen, orientation: side, viewOnly: true });
+  function renderMoves() {
+    const box = $('#vmoves');
+    box.innerHTML = numbered(ex.fen, current.moves).map((m) => `${m.prefix ? `<span class="mn">${m.prefix}</span>` : ''}<button type="button" class="vm ${m.idx === pos ? 'active' : ''}" data-pos="${m.idx}">${esc(m.san)}</button>`).join('');
+    box.querySelectorAll('.vm').forEach((b) => { b.onclick = () => go(Number(b.dataset.pos)); });
+  }
+  function go(p) {
+    pos = Math.max(0, Math.min(current.moves.length, p));
+    ch = new Chess(ex.fen);
+    let last;
+    for (let i = 0; i < pos; i++) {
+      try { const m = ch.move(current.moves[i]); last = [m.from, m.to]; } catch { pos = i; break; }
+    }
+    cg.set({ fen: ch.fen(), lastMove: last, check: ch.isCheck() });
+    renderMoves();
+  }
+  $('#back').onclick = student;
+  $('#vsel').onchange = (e) => { current = options[Number(e.target.value)]; go(0); };
+  $('#vstart').onclick = () => go(0);
+  $('#vprev').onclick = () => go(pos - 1);
+  $('#vnext').onclick = () => go(pos + 1);
+  $('#vend').onclick = () => go(current.moves.length);
+  $('#vplay').onclick = () => play({ ...ex, title: `${ex.title} — ${current.name}`, solution: current.moves }, name, 'study', 4);
+  go(0);
+}
+
 function play(ex, name, mode, skill) {
   const vsEngine = mode === 'engine';
   const selfPlay = mode === 'self';
@@ -222,7 +305,7 @@ function play(ex, name, mode, skill) {
   const history = [];
 
   app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2>
-    <p>${selfPlay ? 'Play both White and Black yourself.' : `You play ${colorName(me)}${vsEngine ? ' against the engine' : ''}.`}</p>
+    <p>${selfPlay ? 'Play both White and Black yourself.' : `You play ${colorName(me)}${vsEngine ? ` against the engine (Level ${skill})` : ''}.`}</p>
     <div class="student-game-layout">
       <div class="board-wrap"><div id="board" class="board"></div><div id="promotion-picker" class="promotion-picker" hidden></div></div>
       <aside class="student-game-sidebar">
@@ -554,7 +637,7 @@ async function listExercises() {
   exercises.forEach((ex) => {
     const row = document.createElement('div');
     row.className = 'teacher-exercise-card';
-    row.innerHTML = `<button class="o">${esc(ex.title)}</button><select class="exercise-section-select" aria-label="Section for ${esc(ex.title)}"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><button class="d">Delete</button>`;
+    row.innerHTML = `<button class="o">${esc(ex.title)}</button><select class="exercise-section-select" aria-label="Section for ${esc(ex.title)}"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><button class="v">Variations</button><button class="d">Delete</button>`;
     const sectionSelect = row.querySelector('.exercise-section-select');
     const sideSelect = row.querySelector('.exercise-side-select');
     sideSelect.value = ex.student_color || 'white';
@@ -574,6 +657,7 @@ async function listExercises() {
       else { ex.section = sectionSelect.value; listExercises(); }
     };
     row.querySelector('.o').onclick = () => results(ex);
+    row.querySelector('.v').onclick = () => variationEditor(ex);
     row.querySelector('.d').onclick = async () => {
       if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }
     };
@@ -608,4 +692,114 @@ async function results(ex) {
   chan = sb.channel('moves-' + ex.id)
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'moves', filter: `exercise_id=eq.${ex.id}` }, (p) => { rows.push(p.new); draw(); })
     .subscribe();
+}
+
+/* ---------------- Teacher: variation editor ---------------- */
+async function variationEditor(ex) {
+  if (chan) { sb.removeChannel(chan); chan = null; }
+  let ch = new Chess(ex.fen), line = [], pos = 0, editingId = null;
+  $('#res').innerHTML = `<h2>${esc(ex.title)} — variations</h2>
+    <div class="row">
+      <div class="board-wrap"><div id="vb" class="board"></div></div>
+      <div class="var-editor">
+        <p class="muted">Play moves on the board for either side. Step back along the line (◀) and play a different move to start a new branch.</p>
+        <div id="ve-moves" class="var-moves"></div>
+        <div class="var-controls"><button type="button" id="ve-start" title="Start">⏮</button><button type="button" id="ve-prev" title="Back">◀</button><button type="button" id="ve-next" title="Forward">▶</button><button type="button" id="ve-end" title="End">⏭</button></div>
+        <div><button type="button" id="ve-main">Load main line</button> <button type="button" id="ve-clear">Clear</button></div>
+        <label>Name<br><input id="ve-name" maxlength="60" placeholder="e.g. Black plays 3…Bb4"></label>
+        <div><button type="button" id="ve-save">Save variation</button> <button type="button" id="ve-cancel" hidden>Cancel editing</button></div>
+        <p id="ve-msg" role="status"></p>
+      </div>
+    </div>
+    <h3>Saved variations</h3><div id="ve-list">Loading…</div>`;
+  const msg = (t) => ($('#ve-msg').textContent = t);
+  const cg = Chessground($('#vb'), {
+    fen: ex.fen, orientation: ex.student_color === 'black' ? 'black' : 'white',
+    movable: { free: false, events: { after: (from, to) => onMove(from, to) } }
+  });
+
+  function renderMoves() {
+    const box = $('#ve-moves');
+    box.innerHTML = line.length ? numbered(ex.fen, line).map((m) => `${m.prefix ? `<span class="mn">${m.prefix}</span>` : ''}<button type="button" class="vm ${m.idx === pos ? 'active' : ''}" data-pos="${m.idx}">${esc(m.san)}</button>`).join('') : '<span class="muted">No moves yet.</span>';
+    box.querySelectorAll('.vm').forEach((b) => { b.onclick = () => go(Number(b.dataset.pos)); });
+  }
+  function show(last) {
+    const over = ch.isGameOver();
+    cg.set({ fen: ch.fen(), turnColor: colorName(ch.turn()), check: ch.isCheck(), lastMove: last,
+      movable: { color: over ? undefined : colorName(ch.turn()), dests: over ? new Map() : dests(ch) } });
+    renderMoves();
+  }
+  function go(p) {
+    pos = Math.max(0, Math.min(line.length, p));
+    ch = new Chess(ex.fen);
+    let last;
+    for (let i = 0; i < pos; i++) {
+      try { const m = ch.move(line[i]); last = [m.from, m.to]; } catch { line = line.slice(0, i); pos = i; break; }
+    }
+    show(last);
+  }
+  function onMove(from, to) {
+    let promotion;
+    if (ch.get(from)?.type === 'p' && (to[1] === '8' || to[1] === '1')) promotion = (prompt('Promote to q, r, b or n?', 'q') || 'q')[0].toLowerCase();
+    let mv;
+    try { mv = ch.move({ from, to, promotion }); } catch { return show(); }
+    if (line[pos] === mv.san) pos++;
+    else {
+      if (pos < line.length) msg('New branch started — the old continuation was replaced.');
+      line = line.slice(0, pos); line.push(mv.san); pos = line.length;
+    }
+    show([from, to]);
+  }
+  function resetEditing() {
+    editingId = null; line = []; $('#ve-name').value = ''; $('#ve-cancel').hidden = true; go(0);
+  }
+
+  $('#ve-start').onclick = () => go(0);
+  $('#ve-prev').onclick = () => go(pos - 1);
+  $('#ve-next').onclick = () => go(pos + 1);
+  $('#ve-end').onclick = () => go(line.length);
+  $('#ve-main').onclick = () => { line = (ex.solution || []).slice(); go(0); msg('Main line loaded. Step to where you want to branch, then play a different move.'); };
+  $('#ve-clear').onclick = () => { resetEditing(); msg(''); };
+  $('#ve-cancel').onclick = () => { resetEditing(); msg('Editing cancelled.'); };
+  $('#ve-save').onclick = async () => {
+    const name = $('#ve-name').value.trim();
+    if (!name) return msg('Give the variation a name.');
+    if (!line.length) return msg('Play at least one move first.');
+    const btn = $('#ve-save'); btn.disabled = true; msg('Saving…');
+    const payload = { name, moves: line, updated_at: new Date().toISOString() };
+    const { error } = editingId
+      ? await sb.from('variations').update(payload).eq('id', editingId)
+      : await sb.from('variations').insert({ ...payload, exercise_id: ex.id });
+    btn.disabled = false;
+    if (error) return msg('Could not save: ' + error.message);
+    resetEditing(); msg('Variation saved.'); loadList();
+  };
+
+  async function loadList() {
+    const box = $('#ve-list');
+    const { data, error } = await sb.from('variations').select('*').eq('exercise_id', ex.id).order('created_at');
+    if (error) { box.textContent = 'Could not load variations: ' + error.message + ' (has the variations SQL migration been run?)'; return; }
+    if (!data.length) { box.innerHTML = '<p class="muted">No saved variations yet.</p>'; return; }
+    box.innerHTML = '';
+    data.forEach((v) => {
+      const item = document.createElement('div');
+      item.className = 'var-item';
+      const text = numbered(ex.fen, v.moves).map((m) => `${m.prefix} ${m.san}`.trim()).join(' ');
+      item.innerHTML = `<b>${esc(v.name)}</b><span class="var-text">${esc(text)}</span><button type="button" class="e">Edit</button><button type="button" class="d">Delete</button>`;
+      item.querySelector('.e').onclick = () => {
+        editingId = v.id; line = v.moves.slice(); $('#ve-name').value = v.name; $('#ve-cancel').hidden = false;
+        go(line.length); msg(`Editing "${v.name}".`);
+      };
+      item.querySelector('.d').onclick = async () => {
+        if (!confirm(`Delete variation "${v.name}"?`)) return;
+        const { error: delError } = await sb.from('variations').delete().eq('id', v.id);
+        if (delError) return msg('Could not delete: ' + delError.message);
+        if (editingId === v.id) resetEditing();
+        loadList();
+      };
+      box.append(item);
+    });
+  }
+  renderMoves();
+  loadList();
 }
