@@ -84,13 +84,16 @@ async function student() {
   if (!data.length) { list.textContent = 'No exercises yet.'; return; }
   const sections = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']];
   let selectedSection = 'opening';
-  list.innerHTML = `<nav class="section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab" data-section="${key}">${label}</button>`).join('')}</nav><section class="exercise-section" id="section-exercises"></section>`;
+  list.innerHTML = `<nav class="section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab" data-section="${key}">${label}</button>`).join('')}</nav><section class="exercise-section" id="section-exercises"><div class="exercise-grid" id="student-exercise-grid"></div></section>`;
   const renderSection = () => {
     list.querySelectorAll('.section-tab').forEach((b) => b.classList.toggle('active', b.dataset.section === selectedSection));
     const heading = $('#section-exercises');
     const exercises = data.filter((ex) => (ex.section || 'opening') === selectedSection);
-    heading.innerHTML = `<h2>${sections.find(([key]) => key === selectedSection)[1]}</h2>`;
-    if (!exercises.length) heading.insertAdjacentHTML('beforeend', '<p class="muted">No exercises in this section yet.</p>');
+    heading.querySelector('h2')?.remove();
+    heading.insertAdjacentHTML('afterbegin', `<h2>${sections.find(([key]) => key === selectedSection)[1]}</h2>`);
+    const grid = $('#student-exercise-grid');
+    grid.innerHTML = '';
+    if (!exercises.length) grid.insertAdjacentHTML('beforeend', '<p class="muted">No exercises in this section yet.</p>');
     exercises.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row';
@@ -108,7 +111,7 @@ async function student() {
         };
         row.append(b);
       });
-      heading.append(row);
+      grid.append(row);
     });
   };
   list.querySelectorAll('.section-tab').forEach((b) => { b.onclick = () => { selectedSection = b.dataset.section; renderSection(); }; });
@@ -228,7 +231,7 @@ function play(ex, name, mode, skill) {
   if ($('#hint')) $('#hint').onclick = () => {
     const expected = sol[ply];
     if (!expected) { $('#hint-msg').textContent = 'No further hint is available for this line.'; return; }
-    $('#hint-msg').textContent = `Hint: the next move is ${expected}. Find the correct squares and play it yourself.`;
+    $('#hint-msg').textContent = `Hint: the next move is ${expected}.`;
   };
   $('#retry').onclick = () => {
     if (confirm('Start a new attempt? Your previous attempt will be kept for your teacher.')) {
@@ -477,6 +480,7 @@ function parseChapter(pgn) {
 }
 
 let chan;
+let teacherSelectedSection = 'opening';
 async function teacher() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return teacherLogin();
@@ -519,11 +523,22 @@ async function teacher() {
 
 async function listExercises() {
   const { data } = await sb.from('exercises').select('*').order('created_at');
-  const box = $('#exs'); box.innerHTML = '';
-  (data || []).forEach((ex) => {
+  const box = $('#exs');
+  const sections = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']];
+  box.innerHTML = `<nav class="section-tabs teacher-section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab ${teacherSelectedSection === key ? 'active' : ''}" data-section="${key}">${label}</button>`).join('')}</nav><div class="teacher-exercise-grid" id="teacher-exercise-grid"></div>`;
+  box.querySelectorAll('.section-tab').forEach((button) => {
+    button.onclick = () => { teacherSelectedSection = button.dataset.section; listExercises(); };
+  });
+  const grid = $('#teacher-exercise-grid');
+  const exercises = (data || []).filter((ex) => (ex.section || 'opening') === teacherSelectedSection);
+  if (!exercises.length) {
+    grid.innerHTML = '<p class="muted">No exercises in this section yet.</p>';
+    return;
+  }
+  exercises.forEach((ex) => {
     const row = document.createElement('div');
-    const sectionName = ({ opening: 'Opening', middlegame: 'Middlegame', endgame: 'Endgame' })[ex.section || 'opening'];
-    row.innerHTML = `<select class="exercise-section-select" aria-label="Section for ${esc(ex.title)}"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select> <button class="o">${esc(ex.title)}</button><button class="d">Delete</button>`;
+    row.className = 'teacher-exercise-card';
+    row.innerHTML = `<button class="o">${esc(ex.title)}</button><select class="exercise-section-select" aria-label="Section for ${esc(ex.title)}"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select><button class="d">Delete</button>`;
     const sectionSelect = row.querySelector('.exercise-section-select');
     sectionSelect.value = ex.section || 'opening';
     sectionSelect.onchange = async () => {
@@ -531,13 +546,13 @@ async function listExercises() {
       const { error } = await sb.from('exercises').update({ section: sectionSelect.value }).eq('id', ex.id);
       sectionSelect.disabled = false;
       if (error) { alert('Could not update exercise section: ' + error.message); sectionSelect.value = ex.section || 'opening'; }
-      else ex.section = sectionSelect.value;
+      else { ex.section = sectionSelect.value; listExercises(); }
     };
     row.querySelector('.o').onclick = () => results(ex);
     row.querySelector('.d').onclick = async () => {
       if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }
     };
-    box.append(row);
+    grid.append(row);
   });
 }
 

@@ -176,3 +176,25 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
   .student-game-sidebar { width: 100%; }
   .student-game-layout .board-wrap { width: 100%; }
 }
+
+/* v12: fixed section navigation and horizontal exercise cards */
+#list { display: block; width: 100%; }
+.section-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: 100%; margin: 18px 0 14px; }
+.section-tab { width: 100%; min-width: 0; min-height: 46px; margin: 0; text-align: center; }
+.exercise-section { width: 100%; margin: 0; padding: 16px; }
+.exercise-section h2 { margin: 0 0 12px; }
+.exercise-grid, .teacher-exercise-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 12px; width: 100%; align-items: stretch; }
+.exercise-row { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.exercise-row b { flex: 1 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.exercise-row button { flex: 0 0 auto; white-space: nowrap; }
+#exs { display: block; width: 100%; }
+.teacher-section-tabs { margin-top: 10px; }
+.teacher-exercise-card { display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: 13px; }
+.teacher-exercise-card .o { flex: 1 1 auto; min-width: 0; margin: 0; text-align: left; overflow-wrap: anywhere; }
+.teacher-exercise-card .exercise-section-select { flex: 0 0 138px; min-width: 0; width: 138px; margin: 0; }
+.teacher-exercise-card .d { flex: 0 0 auto; margin: 0; }
+@media (max-width: 640px) {
+  .exercise-row, .teacher-exercise-card { flex-wrap: wrap; }
+  .exercise-row b, .teacher-exercise-card .o { flex: 1 0 100%; }
+  .teacher-exercise-card .exercise-section-select { flex: 1 1 130px; width: auto; }
+}
