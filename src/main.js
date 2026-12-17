@@ -571,11 +571,65 @@ function teacherLogin() {
   };
 }
 
+// Reads one PGN chapter: starting position, main line and every variation
+// (including nested ones). Each variation is returned as a full move list from
+// the starting position, so students can practise it like any other line.
 function parseChapter(pgn) {
-  const c = new Chess();
-  try { c.loadPgn(pgn); } catch { return null; }
-  const h = c.header();
-  return { title: h.ChapterName || h.Event || 'Chapter', fen: h.FEN || new Chess().fen(), solution: c.history() };
+  const tags = {};
+  for (const m of pgn.matchAll(/\[(\w+)\s+"((?:[^"\\]|\\.)*)"\]/g)) tags[m[1]] = m[2];
+  const fen = tags.FEN || new Chess().fen();
+  try { new Chess(fen); } catch { return null; }
+
+  const movetext = pgn.split('\n').filter((l) => !/^\s*\[/.test(l)).join('\n')
+    .replace(/\{[^}]*\}/g, ' ')
+    .split('\n').map((l) => l.replace(/;.*$/, '')).join(' ');
+  const tokens = [];
+  for (const raw of movetext.match(/\(|\)|[^\s()]+/g) || []) {
+    if (raw === '(' || raw === ')') { tokens.push(raw); continue; }
+    const t = raw.replace(/^\d*\.+/, '').replace(/[!?]+$/, '');
+    if (!t || /^\$\d+$/.test(t) || /^(1-0|0-1|1\/2-1\/2|\*)$/.test(t)) continue;
+    tokens.push(t);
+  }
+
+  // "( ... )" is an alternative to the move just before it.
+  let i = 0;
+  const raws = [];
+  const seq = (prefix) => {
+    const line = prefix.slice();
+    while (i < tokens.length) {
+      const t = tokens[i++];
+      if (t === ')') break;
+      if (t === '(') { const slot = raws.length; raws.push(null); raws[slot] = seq(line.slice(0, -1)); continue; }
+      line.push(t);
+    }
+    return line;
+  };
+  const main = seq([]);
+
+  const normalise = (line) => {
+    const c = new Chess(fen), out = [];
+    for (const san of line) { try { out.push(c.move(san).san); } catch { break; } }
+    return out;
+  };
+  const mainN = normalise(main);
+  const kept = [];
+  raws.forEach((line) => {
+    const v = normalise(line || []);
+    if (!v.length) return;
+    if (v.every((m, k) => m === mainN[k])) return;                 // same as (part of) the main line
+    if (kept.some((x) => x.length === v.length && x.every((m, k) => m === v[k]))) return;
+    kept.push(v);
+  });
+  const variations = kept.map((moves, n) => {
+    let d = 0;
+    while (d < moves.length && moves[d] === mainN[d]) d++;
+    const at = Math.min(d, moves.length - 1);
+    const parts = fen.split(' ');
+    let turn = parts[1] || 'w', num = Number(parts[5]) || 1;
+    for (let k = 0; k < at; k++) { if (turn === 'b') num++; turn = turn === 'w' ? 'b' : 'w'; }
+    return { name: `Variation ${n + 1} (${num}${turn === 'w' ? '.' : '…'}${moves[at]})`.slice(0, 60), moves };
+  });
+  return { title: tags.ChapterName || tags.Event || 'Chapter', fen, solution: mainN, variations };
 }
 
 let chan;
@@ -609,12 +663,20 @@ async function teacher() {
         if (!r.ok) throw new Error(`Lichess returned ${r.status} (private study? paste the PGN instead)`);
         text = await r.text();
       }
-      const rows = text.trim().split(/\n\s*\n(?=\[Event )/).map(parseChapter).filter(Boolean);
-      if (!rows.length) throw new Error('No readable chapters found');
+      const parsed = text.trim().split(/\n\s*\n(?=\[Event )/).map(parseChapter).filter(Boolean).map((c) => ({ ...c, id: crypto.randomUUID() }));
+      if (!parsed.length) throw new Error('No readable chapters found');
       const section = $('#exercise-section').value;
-      const { error } = await sb.from('exercises').insert(rows.map((row) => ({ ...row, section })));
+      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, ...row }) => ({ ...row, section })));
       if (error) throw error;
-      imsg.textContent = `Imported ${rows.length} chapter(s).`; listExercises();
+      const varRows = parsed.flatMap((c) => c.variations.map((v) => ({ exercise_id: c.id, name: v.name, moves: v.moves })));
+      let note = '';
+      if (varRows.length) {
+        const { error: vError } = await sb.from('variations').insert(varRows);
+        note = vError
+          ? ` The variations could not be saved (${vError.message}). Has the variations SQL migration been run?`
+          : ` Saved ${varRows.length} variation(s).`;
+      }
+      imsg.textContent = `Imported ${parsed.length} chapter(s).${note}`; listExercises();
     } catch (e) { imsg.textContent = e.message; }
   };
   listExercises();
@@ -709,6 +771,10 @@ async function variationEditor(ex) {
         <label>Name<br><input id="ve-name" maxlength="60" placeholder="e.g. Black plays 3…Bb4"></label>
         <div><button type="button" id="ve-save">Save variation</button> <button type="button" id="ve-cancel" hidden>Cancel editing</button></div>
         <p id="ve-msg" role="status"></p>
+        <details class="ve-import"><summary>Add variations from a PGN</summary>
+          <textarea id="ve-pgn" placeholder="Paste the study's PGN here. Its variations are added to this exercise."></textarea>
+          <button type="button" id="ve-pgn-btn">Add variations from PGN</button>
+        </details>
       </div>
     </div>
     <h3>Saved variations</h3><div id="ve-list">Loading…</div>`;
@@ -773,6 +839,23 @@ async function variationEditor(ex) {
     btn.disabled = false;
     if (error) return msg('Could not save: ' + error.message);
     resetEditing(); msg('Variation saved.'); loadList();
+  };
+
+  $('#ve-pgn-btn').onclick = async () => {
+    const text = $('#ve-pgn').value.trim();
+    if (!text) return msg('Paste a PGN first.');
+    const chapters = text.split(/\n\s*\n(?=\[Event )/).map(parseChapter).filter(Boolean);
+    const chap = chapters.find((c) => c.fen === ex.fen);
+    if (!chap) return msg("No chapter in that PGN starts from this exercise's position.");
+    const { data: existing, error: readError } = await sb.from('variations').select('moves').eq('exercise_id', ex.id);
+    if (readError) return msg('Could not read saved variations: ' + readError.message);
+    const have = new Set((existing || []).map((v) => v.moves.join(' ')));
+    have.add((ex.solution || []).join(' '));
+    const fresh = chap.variations.filter((v) => !have.has(v.moves.join(' ')));
+    if (!fresh.length) return msg('No new variations found in that PGN.');
+    const { error } = await sb.from('variations').insert(fresh.map((v) => ({ ...v, exercise_id: ex.id })));
+    if (error) return msg('Could not save: ' + error.message);
+    $('#ve-pgn').value = ''; msg(`Added ${fresh.length} variation(s).`); loadList();
   };
 
   async function loadList() {
