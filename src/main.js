@@ -111,6 +111,8 @@ async function student() {
   const varsByEx = {};
   const { data: vdata } = await sb.from('variations').select('*').order('created_at');
   (vdata || []).forEach((v) => (varsByEx[v.exercise_id] ||= []).push(v));
+  const { data: subData } = await sb.from('subsections').select('*').order('created_at');
+  const subs = subData || [];
   let selectedSection = 'opening';
   list.innerHTML = `<nav class="section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab" data-section="${key}">${label}</button>`).join('')}</nav><section class="exercise-section" id="section-exercises"><div class="exercise-grid" id="student-exercise-grid"></div></section>`;
   const renderSection = () => {
@@ -122,7 +124,10 @@ async function student() {
     const grid = $('#student-exercise-grid');
     grid.innerHTML = '';
     if (!exercises.length) grid.insertAdjacentHTML('beforeend', '<p class="muted">No exercises in this section yet.</p>');
-    exercises.forEach((ex) => {
+    groupBySubsection(exercises, subs, selectedSection).forEach(({ sub, items }) => {
+      if (!items.length) return;
+      if (sub !== undefined) grid.insertAdjacentHTML('beforeend', `<h3 class="subsection-title">${esc(sub?.name || 'General')}</h3>`);
+      items.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row';
       row.innerHTML = `<b>${esc(ex.title)}</b><span class="exercise-side-label">You play ${esc(ex.student_color || 'white')}</span>`;
@@ -153,6 +158,7 @@ async function student() {
         row.append(vb);
       }
       grid.append(row);
+      });
     });
   };
   list.querySelectorAll('.section-tab').forEach((b) => { b.onclick = () => { selectedSection = b.dataset.section; renderSection(); }; });
@@ -634,6 +640,28 @@ function parseChapter(pgn) {
 
 let chan;
 let teacherSelectedSection = 'opening';
+let teacherSubsections = [];
+const SECTIONS = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']];
+
+// Splits one section's exercises by subsection. `sub` is undefined when the section has none.
+function groupBySubsection(exercises, subs, section) {
+  const own = subs.filter((s) => s.section === section);
+  if (!own.length) return [{ sub: undefined, items: exercises }];
+  const ids = new Set(own.map((s) => s.id));
+  return [
+    ...own.map((sub) => ({ sub, items: exercises.filter((ex) => ex.subsection_id === sub.id) })),
+    { sub: null, items: exercises.filter((ex) => !ids.has(ex.subsection_id)) },
+  ];
+}
+
+function fillImportSubsections() {
+  const select = $('#exercise-subsection');
+  const previous = select.value;
+  select.innerHTML = '<option value="">General (no subsection)</option>' + teacherSubsections
+    .filter((s) => s.section === $('#exercise-section').value)
+    .map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+}
 async function teacher() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return teacherLogin();
@@ -646,12 +674,14 @@ async function teacher() {
   }
   app.innerHTML = `<h1>Teacher</h1><button id="out">Sign out</button>
     <h2>Import from a Lichess study</h2>
-    <label>Section <select id="exercise-section"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select></label><br>
+    <label>Section <select id="exercise-section"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select></label>
+    <label>Subsection <select id="exercise-subsection"></select></label><br>
     <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>
     <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
     <button id="imp">Import</button> <span id="imsg"></span>
     <h2>Exercises</h2><div id="exs"></div><div id="res"></div>`;
   $('#out').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
+  $('#exercise-section').onchange = fillImportSubsections;
   $('#imp').onclick = async () => {
     const imsg = $('#imsg'); imsg.textContent = 'Importing…';
     try {
@@ -666,7 +696,9 @@ async function teacher() {
       const parsed = text.trim().split(/\n\s*\n(?=\[Event )/).map(parseChapter).filter(Boolean).map((c) => ({ ...c, id: crypto.randomUUID() }));
       if (!parsed.length) throw new Error('No readable chapters found');
       const section = $('#exercise-section').value;
-      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, ...row }) => ({ ...row, section })));
+      const subsection = $('#exercise-subsection').value;
+      const extra = subsection ? { section, subsection_id: subsection } : { section };
+      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, ...row }) => ({ ...row, ...extra })));
       if (error) throw error;
       const varRows = parsed.flatMap((c) => c.variations.map((v) => ({ exercise_id: c.id, name: v.name, moves: v.moves })));
       let note = '';
@@ -683,47 +715,95 @@ async function teacher() {
 }
 
 async function listExercises() {
-  const { data } = await sb.from('exercises').select('*').order('created_at');
+  const [{ data }, { data: subData, error: subError }] = await Promise.all([
+    sb.from('exercises').select('*').order('created_at'),
+    sb.from('subsections').select('*').order('created_at'),
+  ]);
   const box = $('#exs');
-  const sections = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']];
-  box.innerHTML = `<nav class="section-tabs teacher-section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab ${teacherSelectedSection === key ? 'active' : ''}" data-section="${key}">${label}</button>`).join('')}</nav><div class="teacher-exercise-grid" id="teacher-exercise-grid"></div>`;
+  teacherSubsections = subData || [];
+  fillImportSubsections();
+  const section = teacherSelectedSection;
+  const label = SECTIONS.find(([key]) => key === section)[1];
+  box.innerHTML = `<nav class="section-tabs teacher-section-tabs" aria-label="Exercise sections">${SECTIONS.map(([key, name]) => `<button type="button" class="section-tab ${section === key ? 'active' : ''}" data-section="${key}">${name}</button>`).join('')}</nav>
+    <section class="exercise-section"><h2>${label}</h2>
+    ${subError ? `<p class="muted">Subsections are unavailable (${esc(subError.message)}). Run supabase-subsections-migration.sql.</p>` : `<div class="subsection-add"><input id="new-sub" maxlength="60" placeholder="New subsection in ${label}"><button id="add-sub">Add subsection</button></div>`}
+    <div class="teacher-exercise-grid" id="teacher-exercise-grid"></div></section>`;
   box.querySelectorAll('.section-tab').forEach((button) => {
     button.onclick = () => { teacherSelectedSection = button.dataset.section; listExercises(); };
   });
+  const addButton = $('#add-sub');
+  if (addButton) addButton.onclick = async () => {
+    const name = $('#new-sub').value.trim();
+    if (!name) return $('#new-sub').focus();
+    addButton.disabled = true;
+    const { error } = await sb.from('subsections').insert({ section, name });
+    if (error) { alert('Could not add the subsection: ' + error.message); addButton.disabled = false; }
+    else listExercises();
+  };
   const grid = $('#teacher-exercise-grid');
-  const exercises = (data || []).filter((ex) => (ex.section || 'opening') === teacherSelectedSection);
-  if (!exercises.length) {
+  const exercises = (data || []).filter((ex) => (ex.section || 'opening') === section);
+  const groups = groupBySubsection(exercises, teacherSubsections, section);
+  if (!exercises.length && groups.length === 1) {
     grid.innerHTML = '<p class="muted">No exercises in this section yet.</p>';
     return;
   }
-  exercises.forEach((ex) => {
-    const row = document.createElement('div');
-    row.className = 'teacher-exercise-card';
-    row.innerHTML = `<button class="o">${esc(ex.title)}</button><select class="exercise-section-select" aria-label="Section for ${esc(ex.title)}"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><button class="v">Variations</button><button class="d">Delete</button>`;
-    const sectionSelect = row.querySelector('.exercise-section-select');
-    const sideSelect = row.querySelector('.exercise-side-select');
-    sideSelect.value = ex.student_color || 'white';
-    sideSelect.onchange = async () => {
-      sideSelect.disabled = true;
-      const { error } = await sb.from('exercises').update({ student_color: sideSelect.value }).eq('id', ex.id);
-      sideSelect.disabled = false;
-      if (error) { alert('Could not update the student side: ' + error.message); sideSelect.value = ex.student_color || 'white'; }
-      else ex.student_color = sideSelect.value;
-    };
-    sectionSelect.value = ex.section || 'opening';
-    sectionSelect.onchange = async () => {
-      sectionSelect.disabled = true;
-      const { error } = await sb.from('exercises').update({ section: sectionSelect.value }).eq('id', ex.id);
-      sectionSelect.disabled = false;
-      if (error) { alert('Could not update exercise section: ' + error.message); sectionSelect.value = ex.section || 'opening'; }
-      else { ex.section = sectionSelect.value; listExercises(); }
-    };
-    row.querySelector('.o').onclick = () => results(ex);
-    row.querySelector('.v').onclick = () => variationEditor(ex);
-    row.querySelector('.d').onclick = async () => {
-      if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }
-    };
-    grid.append(row);
+  // One dropdown moves an exercise to any section or subsection.
+  const places = SECTIONS.map(([key, name]) => `<option value="${key}|">${name}</option>` + teacherSubsections
+    .filter((s) => s.section === key)
+    .map((s) => `<option value="${key}|${s.id}">${name} › ${esc(s.name)}</option>`).join('')).join('');
+
+  groups.forEach(({ sub, items }) => {
+    if (sub !== undefined) {
+      const head = document.createElement('div');
+      head.className = 'subsection-head';
+      head.innerHTML = `<h3 class="subsection-title">${esc(sub?.name || 'General')}</h3>${sub ? '<button class="r">Rename</button><button class="x">Remove</button>' : ''}`;
+      if (sub) {
+        head.querySelector('.r').onclick = async () => {
+          const name = prompt('New subsection name', sub.name)?.trim().slice(0, 60);
+          if (!name) return;
+          const { error } = await sb.from('subsections').update({ name }).eq('id', sub.id);
+          if (error) alert('Could not rename: ' + error.message); else listExercises();
+        };
+        head.querySelector('.x').onclick = async () => {
+          if (!confirm(`Remove "${sub.name}"? Its exercises are kept and move to General.`)) return;
+          const { error } = await sb.from('subsections').delete().eq('id', sub.id);
+          if (error) alert('Could not remove: ' + error.message); else listExercises();
+        };
+      }
+      grid.append(head);
+      if (!items.length) grid.insertAdjacentHTML('beforeend', '<p class="muted">No exercises here yet.</p>');
+    }
+    items.forEach((ex) => {
+      const row = document.createElement('div');
+      row.className = 'exercise-row teacher-row';
+      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="d">Delete</button>`;
+      const placeSelect = row.querySelector('.exercise-section-select');
+      const sideSelect = row.querySelector('.exercise-side-select');
+      sideSelect.value = ex.student_color || 'white';
+      sideSelect.onchange = async () => {
+        sideSelect.disabled = true;
+        const { error } = await sb.from('exercises').update({ student_color: sideSelect.value }).eq('id', ex.id);
+        sideSelect.disabled = false;
+        if (error) { alert('Could not update the student side: ' + error.message); sideSelect.value = ex.student_color || 'white'; }
+        else ex.student_color = sideSelect.value;
+      };
+      const current = `${section}|${sub?.id || ''}`;
+      placeSelect.value = current;
+      placeSelect.onchange = async () => {
+        placeSelect.disabled = true;
+        const [newSection, subId] = placeSelect.value.split('|');
+        const change = subError ? { section: newSection } : { section: newSection, subsection_id: subId || null };
+        const { error } = await sb.from('exercises').update(change).eq('id', ex.id);
+        if (error) { alert('Could not move the exercise: ' + error.message); placeSelect.value = current; placeSelect.disabled = false; }
+        else listExercises();
+      };
+      row.querySelector('.o').onclick = () => results(ex);
+      row.querySelector('.v').onclick = () => variationEditor(ex);
+      row.querySelector('.d').onclick = async () => {
+        if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }
+      };
+      grid.append(row);
+    });
   });
 }
 
