@@ -81,22 +81,22 @@ async function student() {
   const { data, error } = await sb.from('exercises').select('*').order('created_at');
   const list = $('#list');
   if (error) return (list.textContent = error.message);
-  list.innerHTML = data.length ? '' : 'No exercises yet.';
-  const sections = [
-    ['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']
-  ];
-  sections.forEach(([key, label]) => {
-    const exercises = data.filter((ex) => (ex.section || 'opening') === key);
-    const heading = document.createElement('section');
-    heading.className = 'exercise-section';
-    heading.innerHTML = `<h2>${label}</h2>`;
+  if (!data.length) { list.textContent = 'No exercises yet.'; return; }
+  const sections = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']];
+  let selectedSection = 'opening';
+  list.innerHTML = `<nav class="section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab" data-section="${key}">${label}</button>`).join('')}</nav><section class="exercise-section" id="section-exercises"></section>`;
+  const renderSection = () => {
+    list.querySelectorAll('.section-tab').forEach((b) => b.classList.toggle('active', b.dataset.section === selectedSection));
+    const heading = $('#section-exercises');
+    const exercises = data.filter((ex) => (ex.section || 'opening') === selectedSection);
+    heading.innerHTML = `<h2>${sections.find(([key]) => key === selectedSection)[1]}</h2>`;
     if (!exercises.length) heading.insertAdjacentHTML('beforeend', '<p class="muted">No exercises in this section yet.</p>');
     exercises.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row';
       row.innerHTML = `<b>${esc(ex.title)}</b> `;
       const modes = [['Study line', 'study'], ['Play both sides', 'self']];
-      if (key !== 'opening') modes.splice(1, 0, ['Play vs engine', 'engine']);
+      if (selectedSection !== 'opening') modes.splice(1, 0, ['Play vs engine', 'engine']);
       modes.forEach(([modeLabel, mode]) => {
         const b = document.createElement('button');
         b.textContent = modeLabel;
@@ -110,8 +110,9 @@ async function student() {
       });
       heading.append(row);
     });
-    list.append(heading);
-  });
+  };
+  list.querySelectorAll('.section-tab').forEach((b) => { b.onclick = () => { selectedSection = b.dataset.section; renderSection(); }; });
+  renderSection();
 }
 
 function studentRegister() {
@@ -210,13 +211,19 @@ function play(ex, name, mode, skill) {
 
   app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2>
     <p>${selfPlay ? 'Play both White and Black yourself.' : `You play ${colorName(me)}${vsEngine ? ' against the engine' : ''}.`}</p>
-    <div class="board-wrap"><div id="board" class="board"></div><div id="promotion-picker" class="promotion-picker" hidden></div></div>
-    <p id="msg"></p>
-    <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div><button id="return-current" hidden>Return to current position</button></section>
-    <button id="takeback" disabled>↶ Take Back</button>
-    <button id="retry">Retry</button>
-    ${!vsEngine && !selfPlay ? '<button id="hint" type="button">Hint</button>' : ''}
-    <p id="hint-msg" class="hint-message" aria-live="polite"></p>`;
+    <div class="student-game-layout">
+      <div class="board-wrap"><div id="board" class="board"></div><div id="promotion-picker" class="promotion-picker" hidden></div></div>
+      <aside class="student-game-sidebar">
+        <p id="msg" aria-live="polite"></p>
+        <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div><button id="return-current" hidden>Return to current position</button></section>
+        <div class="student-game-actions">
+          <button id="takeback" disabled>↶ Take Back</button>
+          <button id="retry">Retry</button>
+          ${!vsEngine && !selfPlay ? '<button id="hint" type="button">Hint</button>' : ''}
+        </div>
+        <p id="hint-msg" class="hint-message" aria-live="polite"></p>
+      </aside>
+    </div>`;
   $('#back').onclick = student;
   if ($('#hint')) $('#hint').onclick = () => {
     const expected = sol[ply];
@@ -313,7 +320,7 @@ function play(ex, name, mode, skill) {
     msg('Back to the current position.');
   };
 
-  async function undoTurn() {
+  async function undoTurn(messageAfterUndo = null) {
     const count = undoCount();
     if (busy || history.length < count) return;
     if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
@@ -329,7 +336,7 @@ function play(ex, name, mode, skill) {
     ply = history.length;
     sync();
     for (const entry of removed) await recordUndo(entry);
-    msg(selfPlay ? 'Last move taken back. Continue with the side to move.' : 'Your turn has been restored. Make your move again.');
+    msg(messageAfterUndo || (selfPlay ? 'Last move taken back. Continue with the side to move.' : 'Your turn has been restored. Make your move again.'));
     sync();
   }
 
@@ -404,7 +411,15 @@ function play(ex, name, mode, skill) {
     busy = false; sync([from, to]);
 
     if (ok === false) {
-      msg('Not the study move. Use Take Back to try another move.');
+      if ((ex.section || 'opening') === 'opening') {
+        msg('Incorrect move. Taking it back so you can try again…');
+        autoTimer = setTimeout(() => {
+          autoTimer = null;
+          void undoTurn('Incorrect move. The move has been taken back. Try again or use Hint.');
+        }, 900);
+      } else {
+        msg('Not the study move. Use Take Back to try another move.');
+      }
       return;
     }
     if (ch.isGameOver()) return end();

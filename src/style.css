@@ -154,3 +154,25 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .hint-message { width: min(560px, 100%); min-height: 1.5em; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: #f1f7f2; color: #24553b; font-weight: 600; }
 .section-tag { display: inline-block; margin-right: 6px; padding: 4px 8px; border-radius: 999px; background: #edf5ef; color: #24553b; font-weight: 700; }
 .exercise-section-select { max-width: 150px; padding: 8px 10px; }
+
+/* Student exercise section tabs */
+.section-tabs { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 12px; }
+.section-tab { border: 1px solid var(--line); border-radius: 999px; padding: 10px 18px; background: #fff; color: var(--text, #24352b); font-weight: 700; cursor: pointer; }
+.section-tab.active { background: var(--green-dark, #24553b); border-color: var(--green-dark, #24553b); color: #fff; }
+
+/* Student board with moves and controls in a right-hand sidebar */
+.student-game-layout { display: grid; grid-template-columns: minmax(0, 560px) minmax(230px, 310px); align-items: start; gap: 22px; width: 100%; max-width: 920px; }
+.student-game-layout .board-wrap { width: 100%; min-width: 0; }
+.student-game-layout .board { width: 100%; height: auto; aspect-ratio: 1; }
+.student-game-sidebar { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.student-game-sidebar #msg { width: 100%; min-height: 26px; margin: 0; padding: 12px 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+.student-game-sidebar .student-moves { width: 100%; margin: 0; }
+.student-game-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.student-game-actions button { margin: 0; }
+.student-game-actions #hint { grid-column: 1 / -1; }
+.student-game-sidebar .hint-message { margin: 0; padding: 10px 12px; border-radius: 10px; background: #f3f8f4; color: #315d40; }
+@media (max-width: 760px) {
+  .student-game-layout { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+  .student-game-sidebar { width: 100%; }
+  .student-game-layout .board-wrap { width: 100%; }
+}
