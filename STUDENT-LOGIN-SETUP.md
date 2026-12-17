@@ -32,11 +32,24 @@ Confirm that exactly one row was updated. Do not share the teacher password with
 
 ## 3. Create student accounts
 
-For each student, use **Authentication → Users → Add user** and create an email/password account. Newly created accounts are automatically assigned the `student` role by the database trigger. Give each student their own login details. Do not promote student accounts to teacher.
+Students should register through the website's **Create a student account** link. They choose a unique username, enter their full name, email address and password, and submit the form. The username is displayed automatically in the student portal and is attached to each saved attempt. Students still sign in using their email address and password.
+
+Newly created accounts are automatically assigned the `student` role by the database trigger. Do not promote student accounts to teacher.
 
 If email confirmation is enabled in Supabase, either confirm the accounts or configure the Auth settings to suit the way you distribute student credentials.
 
-## 4. Deploy
+## 4. Enable usernames and personal attempt history
+
+Run `supabase-student-usernames-attempts-migration.sql` once in Supabase SQL Editor. It:
+- Adds a unique username to each student account.
+- Links newly saved moves to the signed-in student's Auth user ID.
+- Allows students to read only their own saved attempts.
+- Enables attempt saving for Opening, Middlegame and Endgame exercises.
+- Links older attempts only when the old typed name uniquely matches an account's full name.
+
+Older attempts with a different manually typed name cannot be safely assigned to an account automatically. Those rows remain available to teachers but may not appear in a student's personal history.
+
+## 5. Deploy
 
 Set the two Supabase environment variables in your hosting provider, then deploy the updated project. The home page offers separate Student and Teacher login links. The role checks are enforced both in the app and through Supabase Row Level Security policies.
 

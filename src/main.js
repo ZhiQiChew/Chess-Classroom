@@ -97,7 +97,8 @@ async function student() {
   try { role = await currentRole(); } catch (e) { app.textContent = 'Could not verify account permissions: ' + e.message; return; }
   if (role !== 'student') { app.innerHTML = `<h1>Access denied</h1><p>This account is not authorised for the student portal.</p><a href="#/teacher-login">Teacher login</a> <button id="switch-login">Sign out</button>`; $('#switch-login').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; }; return; }
   const email = session.user.email || '';
-  const { data: account } = await sb.from('user_roles').select('approved').eq('user_id', session.user.id).maybeSingle();
+  const { data: account } = await sb.from('user_roles').select('approved, username').eq('user_id', session.user.id).maybeSingle();
+  const studentName = account?.username || session.user.user_metadata?.username || session.user.user_metadata?.full_name || email.split('@')[0] || 'Student';
   if (account?.approved === false) {
     app.innerHTML = `<main class="auth-card"><h1>Waiting for approval</h1><p>Your teacher needs to approve ${esc(email)} before you can practise.</p><button id="check-approval">Check again</button> <button id="switch-login">Sign out</button></main>`;
     $('#check-approval').onclick = student;
@@ -105,11 +106,9 @@ async function student() {
     return;
   }
   app.innerHTML = `<h1>Chess practice</h1>
-    <p>Signed in as ${esc(email)} <button id="student-out">Sign out</button></p>
-    <label>Your name <input id="name" maxlength="40"></label><br>
+    <p>Signed in as <strong>${esc(studentName)}</strong> <span class="muted">(${esc(email)})</span> <button id="student-out">Sign out</button></p>
     <div id="list">Loading…</div>`;
   $('#student-out').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; };
-  $('#name').value = localStorage.getItem('name') || '';
   const { data, error } = await sb.from('exercises').select('*').order('created_at');
   const list = $('#list');
   if (error) return (list.textContent = error.message);
@@ -140,20 +139,12 @@ async function student() {
       row.innerHTML = `<b>${esc(ex.title)}</b><span class="exercise-side-label">You play ${esc(ex.student_color || 'white')}</span>`;
       const modes = [['Study line', 'study'], ['Play both sides', 'self']];
       if (selectedSection !== 'opening') modes.splice(1, 0, ['Play vs engine', 'engine']);
-      const needName = () => {
-        const n = $('#name').value.trim();
-        if (!n) { $('#name').focus(); return null; }
-        localStorage.setItem('name', n);
-        return n;
-      };
       modes.forEach(([modeLabel, mode]) => {
         const b = document.createElement('button');
         b.textContent = modeLabel;
         b.onclick = () => {
-          const n = needName();
-          if (!n) return;
-          if (mode === 'engine') engineSetup(ex, n);
-          else play(ex, n, mode, 4);
+          if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
+          else play(ex, studentName, mode, 4, session.user.id);
         };
         row.append(b);
       });
@@ -161,13 +152,13 @@ async function student() {
       if (vars.length) {
         const vb = document.createElement('button');
         vb.textContent = `Variations (${vars.length})`;
-        vb.onclick = () => { const n = needName(); if (n) variationViewer(ex, vars, n); };
+        vb.onclick = () => variationViewer(ex, vars, studentName, session.user.id);
         row.append(vb);
       }
       const past = document.createElement('button');
       past.textContent = 'My attempts';
       past.onclick = () => myAttempts(ex, session.user.id);
-      if (selectedSection !== 'opening') row.append(past);
+      row.append(past);
       grid.append(row);
       });
     });
@@ -208,8 +199,9 @@ function studentRegister() {
   app.innerHTML = `<main class="auth-card">
     <p class="auth-eyebrow">CHESS CLASSROOM</p>
     <h1>Create your student account</h1>
-    <p>Register with your email to start practising. Your teacher will need to approve your account before you can practise.</p>
+    <p>Choose a username and register with your email. Your teacher will need to approve your account before you can practise. Use your email and password to sign in.</p>
     <form id="student-register-form">
+      <label>Username<input id="register-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username" placeholder="3–24 letters, numbers or underscores" required></label>
       <label>Full name<input id="register-name" type="text" maxlength="60" autocomplete="name" placeholder="Your full name" required></label>
       <label>Email address<input id="register-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
       <label>Password<input id="register-password" type="password" minlength="8" autocomplete="new-password" placeholder="At least 8 characters" required></label>
@@ -223,12 +215,14 @@ function studentRegister() {
 
   $('#student-register-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    const username = $('#register-username').value.trim().toLowerCase();
     const name = $('#register-name').value.trim();
     const email = $('#register-email').value.trim();
     const password = $('#register-password').value;
     const confirm = $('#register-confirm').value;
     const button = $('#student-register');
     const message = $('#register-message');
+    if (!/^[a-z0-9_]{3,24}$/.test(username)) { message.textContent = 'Username must be 3–24 characters using letters, numbers or underscores.'; return; }
     if (!name) { message.textContent = 'Please enter your full name.'; return; }
     if (password.length < 8) { message.textContent = 'Your password must contain at least 8 characters.'; return; }
     if (password !== confirm) { message.textContent = 'The passwords do not match.'; return; }
@@ -238,7 +232,7 @@ function studentRegister() {
     const { data, error } = await sb.auth.signUp({
       email,
       password,
-      options: { data: { full_name: name } }
+      options: { data: { username, full_name: name } }
     });
     button.disabled = false;
     if (error) {
@@ -253,7 +247,6 @@ function studentRegister() {
           message.textContent = 'Your account was created, but student access could not be verified. Please contact your teacher.';
           return;
         }
-        localStorage.setItem('name', name);
         message.textContent = 'Account created successfully. Opening your classroom…';
         location.hash = '/student';
       } catch (e) {
@@ -288,16 +281,16 @@ function studentLogin() {
   };
 }
 
-function engineSetup(ex, name) {
+function engineSetup(ex, name, userId) {
   const side = ex.student_color === 'black' ? 'black' : 'white';
   app.innerHTML = `<button id="back">← Back</button><h2>Play vs engine</h2>
     <p>${esc(ex.title)} — you play ${side}. Choose the engine level: Level 1 is the easiest, Level 8 is the strongest.</p>
     <div class="engine-levels">${ENGINE_LEVELS.map((l) => `<button type="button" class="engine-level" data-level="${l.level}"><b>Level ${l.level}</b><span>${l.name}</span></button>`).join('')}</div>`;
   $('#back').onclick = student;
-  app.querySelectorAll('.engine-level').forEach((b) => { b.onclick = () => play(ex, name, 'engine', Number(b.dataset.level)); });
+  app.querySelectorAll('.engine-level').forEach((b) => { b.onclick = () => play(ex, name, 'engine', Number(b.dataset.level), userId); });
 }
 
-function variationViewer(ex, vars, name) {
+function variationViewer(ex, vars, name, userId) {
   const side = ex.student_color === 'black' ? 'black' : 'white';
   const options = [];
   if (ex.solution?.length) options.push({ name: 'Main line', moves: ex.solution });
@@ -335,11 +328,11 @@ function variationViewer(ex, vars, name) {
   $('#vprev').onclick = () => go(pos - 1);
   $('#vnext').onclick = () => go(pos + 1);
   $('#vend').onclick = () => go(current.moves.length);
-  $('#vplay').onclick = () => play({ ...ex, title: `${ex.title} — ${current.name}`, solution: current.moves }, name, 'study', 4);
+  $('#vplay').onclick = () => play({ ...ex, title: `${ex.title} — ${current.name}`, solution: current.moves }, name, 'study', 4, userId);
   go(0);
 }
 
-function play(ex, name, mode, skill) {
+function play(ex, name, mode, skill, userId) {
   const vsEngine = mode === 'engine';
   const selfPlay = mode === 'self';
   const ch = new Chess(ex.fen), me = ex.student_color === 'black' ? 'b' : 'w';
@@ -373,7 +366,7 @@ function play(ex, name, mode, skill) {
   };
   $('#retry').onclick = () => {
     if (confirm('Start a new attempt? Your previous attempt will be kept for your teacher.')) {
-      play(ex, name, mode, skill);
+      play(ex, name, mode, skill, userId);
     }
   };
 
@@ -387,7 +380,7 @@ function play(ex, name, mode, skill) {
     $('#takeback').disabled = busy || history.length < undoCount();
   };
 
-  const record = (ex.section || 'opening') !== 'opening'; // Opening practice is never saved
+  const record = true; // Save attempts for every section, including Opening.
 
   // Move rows are immutable. Undo is recorded as a separate event that points
   // to the move being reversed, preserving the complete attempt history.
@@ -395,7 +388,7 @@ function play(ex, name, mode, skill) {
     const moveKey = crypto.randomUUID();
     if (!record) return moveKey;
     const row = {
-      attempt_id: attempt, exercise_id: ex.id, student: name, ply: p,
+      attempt_id: attempt, exercise_id: ex.id, user_id: userId, student: name, ply: p,
       san, fen_after: fen, correct, engine: isAuto,
       action: 'move', move_key: moveKey
     };
@@ -410,7 +403,7 @@ function play(ex, name, mode, skill) {
   async function recordUndo(entry) {
     if (!record) return;
     const { error } = await sb.from('moves').insert({
-      attempt_id: attempt, exercise_id: ex.id, student: name,
+      attempt_id: attempt, exercise_id: ex.id, user_id: userId, student: name,
       ply: history.length, san: 'UNDO', fen_after: ch.fen(),
       correct: null, engine: false, action: 'undo',
       target_move_key: entry.moveId
