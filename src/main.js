@@ -20,7 +20,30 @@ const dests = (ch) => {
   return m;
 };
 
-if (location.hash === '#teacher') teacher(); else student();
+function renderRoute() {
+  const route = location.hash.replace(/^#/, '').replace(/\/$/, '') || '/';
+  if (route === '/student-login') studentLogin();
+  else if (route === '/teacher-login') teacherLogin();
+  else if (route === '/student') student();
+  else if (route === '/teacher') teacher();
+  else landing();
+}
+window.addEventListener('hashchange', renderRoute);
+renderRoute();
+
+async function currentRole() {
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) return null;
+  const { data, error } = await sb.from('user_roles').select('role').eq('user_id', user.id).maybeSingle();
+  if (error) throw error;
+  return data?.role || null;
+}
+
+function landing() {
+  app.innerHTML = `<main class="auth-card"><h1>Chess Classroom</h1><p>Choose your login portal.</p>
+    <a class="portal-link" href="#/student-login">Student login</a>
+    <a class="portal-link teacher-link" href="#/teacher-login">Teacher login</a></main>`;
+}
 
 /* ---------------- Engine (Stockfish in a web worker) ---------------- */
 let sf;
@@ -42,13 +65,16 @@ function bestMove(fen, skill) {
 async function student() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return studentLogin();
+  let role;
+  try { role = await currentRole(); } catch (e) { app.textContent = 'Could not verify account permissions: ' + e.message; return; }
+  if (role !== 'student') { app.innerHTML = `<h1>Access denied</h1><p>This account is not authorised for the student portal.</p><a href="#/teacher-login">Teacher login</a> <button id="switch-login">Sign out</button>`; $('#switch-login').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; }; return; }
   const email = session.user.email || '';
   app.innerHTML = `<h1>Chess practice</h1>
     <p>Signed in as ${esc(email)} <button id="student-out">Sign out</button></p>
     <label>Your name <input id="name" maxlength="40"></label><br>
     <label>Engine level <select id="lvl"><option value="1">Beginner</option><option value="5" selected>Easy</option><option value="10">Medium</option><option value="16">Hard</option><option value="20">Maximum</option></select></label>
     <div id="list">Loading…</div>`;
-  $('#student-out').onclick = async () => { await sb.auth.signOut(); studentLogin(); };
+  $('#student-out').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; };
   $('#name').value = localStorage.getItem('name') || '';
   const { data, error } = await sb.from('exercises').select('*').order('created_at');
   const list = $('#list');
@@ -73,11 +99,11 @@ async function student() {
 }
 
 function studentLogin() {
-  app.innerHTML = `<h1>Student sign in</h1>
+  app.innerHTML = `<main class="auth-card"><h1>Student sign in</h1>
     <p>Use the email address and password provided by your teacher.</p>
     <label>Email<br><input id="student-email" type="email" autocomplete="username" placeholder="Student email"></label><br>
     <label>Password<br><input id="student-password" type="password" autocomplete="current-password" placeholder="Password"></label><br>
-    <button id="student-login">Sign in</button><p id="student-error" role="alert"></p>`;
+    <button id="student-login">Sign in</button><p id="student-error" role="alert"></p><p><a href="#/teacher-login">Teacher login</a> · <a href="#/">Home</a></p></main>`;
   $('#student-login').onclick = async () => {
     const button = $('#student-login');
     button.disabled = true;
@@ -88,7 +114,10 @@ function studentLogin() {
     });
     button.disabled = false;
     if (error) $('#student-error').textContent = 'Sign in failed. Check your email and password.';
-    else student();
+    else {
+      try { const role = await currentRole(); if (role !== 'student') { await sb.auth.signOut(); $('#student-error').textContent = 'This account is not assigned a student role. Contact your teacher.'; } else location.hash = '/student'; }
+      catch (e) { await sb.auth.signOut(); $('#student-error').textContent = 'Could not verify account role: ' + e.message; }
+    }
   };
 }
 
@@ -325,11 +354,19 @@ function play(ex, name, mode, skill) {
 }
 
 /* ---------------- Teacher ---------------- */
-function login() {
-  app.innerHTML = `<h1>Teacher sign in</h1><input id="em" type="email" placeholder="Email"><br><input id="pw" type="password" placeholder="Password"><br><button id="go">Sign in</button><p id="err"></p>`;
-  $('#go').onclick = async () => {
-    const { error } = await sb.auth.signInWithPassword({ email: $('#em').value, password: $('#pw').value });
-    if (error) $('#err').textContent = error.message; else teacher();
+function teacherLogin() {
+  app.innerHTML = `<main class="auth-card"><h1>Teacher sign in</h1><p>Use your teacher account credentials.</p>
+    <label>Email<br><input id="teacher-email" type="email" autocomplete="username" placeholder="Teacher email"></label><br>
+    <label>Password<br><input id="teacher-password" type="password" autocomplete="current-password" placeholder="Password"></label><br>
+    <button id="teacher-login">Sign in</button><p id="teacher-error" role="alert"></p>
+    <p><a href="#/student-login">Student login</a> · <a href="#/">Home</a></p></main>`;
+  $('#teacher-login').onclick = async () => {
+    const button = $('#teacher-login'); button.disabled = true; $('#teacher-error').textContent = 'Signing in…';
+    const { error } = await sb.auth.signInWithPassword({ email: $('#teacher-email').value.trim(), password: $('#teacher-password').value });
+    button.disabled = false;
+    if (error) { $('#teacher-error').textContent = 'Sign in failed. Check your email and password.'; return; }
+    try { const role = await currentRole(); if (role !== 'teacher') { await sb.auth.signOut(); $('#teacher-error').textContent = 'This account is not assigned a teacher role.'; } else location.hash = '/teacher'; }
+    catch (e) { await sb.auth.signOut(); $('#teacher-error').textContent = 'Could not verify account role: ' + e.message; }
   };
 }
 
@@ -343,11 +380,12 @@ function parseChapter(pgn) {
 let chan;
 async function teacher() {
   const { data: { session } } = await sb.auth.getSession();
-  if (!session) return login();
-  const teacherEmail = (import.meta.env.VITE_TEACHER_EMAIL || '').trim().toLowerCase();
-  if (!teacherEmail || (session.user.email || '').toLowerCase() !== teacherEmail) {
-    app.innerHTML = `<h1>Access denied</h1><p>This account is not authorised as a teacher.</p><button id="student-area">Go to student sign in</button>`;
-    $('#student-area').onclick = async () => { await sb.auth.signOut(); studentLogin(); };
+  if (!session) return teacherLogin();
+  let role;
+  try { role = await currentRole(); } catch (e) { app.textContent = 'Could not verify account permissions: ' + e.message; return; }
+  if (role !== 'teacher') {
+    app.innerHTML = `<h1>Access denied</h1><p>This account is not authorised for the teacher portal.</p><a href="#/student-login">Student login</a> <button id="teacher-switch">Sign out</button>`;
+    $('#teacher-switch').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
     return;
   }
   app.innerHTML = `<h1>Teacher</h1><button id="out">Sign out</button>
@@ -356,7 +394,7 @@ async function teacher() {
     <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
     <button id="imp">Import</button> <span id="imsg"></span>
     <h2>Exercises</h2><div id="exs"></div><div id="res"></div>`;
-  $('#out').onclick = async () => { await sb.auth.signOut(); login(); };
+  $('#out').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
   $('#imp').onclick = async () => {
     const imsg = $('#imsg'); imsg.textContent = 'Importing…';
     try {

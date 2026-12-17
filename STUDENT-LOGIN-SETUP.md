@@ -1,27 +1,47 @@
-# Student login setup
+# Separate Student and Teacher Login Setup
 
-## 1. Add the teacher email to the deployment environment
+The app has separate portals:
+- `/#/student-login` — student sign-in
+- `/#/teacher-login` — teacher sign-in
+- `/#/student` — student dashboard (requires the `student` role)
+- `/#/teacher` — teacher dashboard (requires the `teacher` role)
 
-Add `VITE_TEACHER_EMAIL` to the same environment-variable settings where the Supabase URL and anon key are configured. Set it to the exact email address used by the teacher's Supabase Auth account. Keep the existing `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` values unchanged, then redeploy.
+Hash-based routes are used so direct links work on static hosting such as GitHub Pages.
 
-## 2. Create each student account
+## 1. Configure Supabase
 
-In the Supabase dashboard:
+Keep your existing `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` environment variables. There is no longer a teacher-email environment variable.
 
-1. Open **Authentication → Users**.
-2. Select **Add user**.
-3. Enter the student's email address and a temporary password.
-4. If shown, enable email confirmation / mark the email as confirmed when appropriate for your classroom setup.
-5. Give the student their sign-in details privately.
+Run `supabase-student-login-migration.sql` once in Supabase SQL Editor. It creates a role table, automatically assigns newly created Auth users the `student` role, and restricts exercise management and move-history access to teacher accounts.
 
-Students sign in on the Chess Classroom home page. There is no public sign-up option. Students can sign out from the exercise list.
+## 2. Create the teacher account
 
-## 3. Restrict move submissions to signed-in users
+1. In Supabase, open **Authentication → Users → Add user**.
+2. Create the teacher account using the teacher's email and a strong password.
+3. Open SQL Editor and promote that account to the teacher role. Replace the email below with the exact teacher email:
 
-Open **SQL Editor** in Supabase and run `supabase-student-login-migration.sql` once. This replaces the previous anonymous move-insert policy with an authenticated-user policy. Existing exercise data and move history are not deleted.
+```sql
+update public.user_roles
+set role = 'teacher'
+where user_id = (
+  select id from auth.users where lower(email) = lower('teacher@example.com')
+);
+```
 
-## Notes
+Confirm that exactly one row was updated. Do not share the teacher password with students.
 
-- Do not share the Supabase service-role key with students or put it in frontend environment variables.
-- The teacher dashboard is restricted in the app to the email configured in `VITE_TEACHER_EMAIL`.
-- Supabase Auth manages the passwords; the app does not store student passwords in its own tables.
+## 3. Create student accounts
+
+For each student, use **Authentication → Users → Add user** and create an email/password account. Newly created accounts are automatically assigned the `student` role by the database trigger. Give each student their own login details. Do not promote student accounts to teacher.
+
+If email confirmation is enabled in Supabase, either confirm the accounts or configure the Auth settings to suit the way you distribute student credentials.
+
+## 4. Deploy
+
+Set the two Supabase environment variables in your hosting provider, then deploy the updated project. The home page offers separate Student and Teacher login links. The role checks are enforced both in the app and through Supabase Row Level Security policies.
+
+## Important
+
+- Do not expose a Supabase `service_role` key in the website or `.env` variables prefixed with `VITE_`.
+- Run the SQL migration only once.
+- Keep the original database tables and existing move-history migration. This role migration replaces the earlier student-login migration file; use this version of the SQL file.
