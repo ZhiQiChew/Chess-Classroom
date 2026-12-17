@@ -384,3 +384,138 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
   #students .student-account-info { grid-column: 1 / -1; }
   #students .student-class-select-label { justify-content: flex-start; width: auto; }
 }
+
+/* v30: enforce a genuinely compact student account list in the teacher panel */
+#students .student-account-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 0;
+  padding: 5px 8px;
+  margin: 0;
+  border-radius: 8px;
+}
+#students .student-account-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0;
+  line-height: 1.1;
+}
+#students .student-account-info b {
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.15;
+  font-weight: 700;
+}
+#students .student-account-info .exercise-side-label {
+  min-width: 0;
+  font-size: 10px;
+  line-height: 1.15;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#students .student-class-select-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 10px;
+  white-space: nowrap;
+}
+#students .student-class-select-label select {
+  width: 120px;
+  min-width: 0;
+  max-width: 120px;
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+#students .student-account-row button {
+  margin: 0;
+  padding: 4px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  line-height: 1.2;
+}
+@media (max-width: 640px) {
+  #students .student-account-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 7px;
+    padding: 6px 7px;
+  }
+  #students .student-account-info { grid-column: 1 / -1; }
+  #students .student-class-select-label { grid-column: 1; }
+  #students .student-account-row button { grid-column: 2; justify-self: end; }
+}
+
+
+/* v31: reduce student account row height without shrinking the text */
+#students .student-account-row {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 6px 10px;
+  height: 48px;
+  min-height: 48px;
+  padding: 5px 10px !important;
+  margin: 3px 0 !important;
+  overflow: hidden;
+}
+#students .student-account-info {
+  min-width: 0;
+  gap: 1px;
+  line-height: 1.15;
+}
+#students .student-account-info b {
+  font-size: 14px !important;
+  line-height: 17px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#students .student-account-info .exercise-side-label {
+  font-size: 12px !important;
+  line-height: 14px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#students .student-class-select-label {
+  gap: 5px;
+  margin: 0;
+  font-size: 13px !important;
+  white-space: nowrap;
+}
+#students .student-class-select-label select {
+  width: 125px;
+  height: 30px;
+  min-width: 0;
+  max-width: 125px;
+  margin: 0;
+  padding: 3px 7px;
+  font-size: 13px !important;
+}
+#students .student-account-row button {
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 4px 9px;
+  font-size: 12px !important;
+  line-height: 18px;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  #students .student-account-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    height: auto;
+    min-height: 48px;
+    padding: 6px 9px !important;
+  }
+  #students .student-account-info { grid-column: 1 / -1; }
+  #students .student-class-select-label { grid-column: 1; }
+  #students .student-account-row button { grid-column: 2; justify-self: end; }
+}
