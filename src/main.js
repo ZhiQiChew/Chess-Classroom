@@ -774,16 +774,34 @@ async function teacher() {
     $('#teacher-switch').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
     return;
   }
-  app.innerHTML = `<h1>Teacher</h1><button id="out">Sign out</button>
-    <h2>Class management</h2><div id="class-manager">Loading…</div>
-    <h2>Student accounts</h2><div id="students">Loading…</div>
-    <h2>Import from a Lichess study</h2>
-    <label>Section <select id="exercise-section"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select></label>
-    <label>Subsection <select id="exercise-subsection"></select></label><br>
-    <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>
-    <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
-    <button id="imp">Import</button> <span id="imsg"></span>
-    <h2>Exercises</h2><div id="exs"></div><div id="res"></div>`;
+  app.innerHTML = `<header class="teacher-header"><h1>Teacher</h1><button id="out">Sign out</button></header>
+    <nav class="teacher-tabs" aria-label="Teacher dashboard tabs">
+      <button type="button" class="teacher-tab active" data-teacher-tab="people">Class &amp; Students</button>
+      <button type="button" class="teacher-tab" data-teacher-tab="import">Import PGN</button>
+      <button type="button" class="teacher-tab" data-teacher-tab="exercises">Exercises</button>
+    </nav>
+    <section class="teacher-tab-panel active" id="teacher-tab-people">
+      <h2>Class management</h2><div id="class-manager">Loading…</div>
+      <h2>Student accounts</h2><div id="students">Loading…</div>
+    </section>
+    <section class="teacher-tab-panel" id="teacher-tab-import">
+      <h2>Import from a Lichess study</h2>
+      <label>Section <select id="exercise-section"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select></label>
+      <label>Subsection <select id="exercise-subsection"></select></label><br>
+      <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>
+      <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
+      <button id="imp">Import</button> <span id="imsg"></span>
+    </section>
+    <section class="teacher-tab-panel" id="teacher-tab-exercises">
+      <h2>Exercises</h2><div id="exs"></div><div id="res"></div>
+    </section>`;
+  app.querySelectorAll('[data-teacher-tab]').forEach(button => {
+    button.onclick = () => {
+      const target = button.dataset.teacherTab;
+      app.querySelectorAll('[data-teacher-tab]').forEach(tab => tab.classList.toggle('active', tab === button));
+      app.querySelectorAll('.teacher-tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === `teacher-tab-${target}`));
+    };
+  });
   $('#out').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
   $('#exercise-section').onchange = fillImportSubsections;
   listClasses();

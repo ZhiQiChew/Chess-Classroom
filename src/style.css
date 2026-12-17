@@ -297,3 +297,29 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .visibility-targets label { display:flex; align-items:center; gap:8px; font-size:14px; }
 .visibility-targets input { width:auto; }
 @media (max-width:640px) { .class-card { align-items:flex-start; flex-direction:column; } .student-class-select-label { width:100%; justify-content:space-between; } }
+
+
+/* v29: teacher dashboard tabs and compact student account rows */
+.teacher-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.teacher-header h1 { margin:0; }
+.teacher-header button { margin:0; }
+.teacher-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:18px 0 16px; padding:5px; border:1px solid var(--line); border-radius:13px; background:#f5f8f5; }
+.teacher-tab { min-width:0; margin:0; padding:10px 12px; background:transparent; color:var(--ink); border:1px solid transparent; box-shadow:none; }
+.teacher-tab.active { background:#fff; color:var(--green-dark); border-color:var(--line); box-shadow:0 1px 3px rgba(20,50,30,.08); }
+.teacher-tab-panel { display:none; min-width:0; }
+.teacher-tab-panel.active { display:block; }
+.teacher-tab-panel > h2 { margin-top:18px; }
+.teacher-tab-panel > h2:first-child { margin-top:8px; }
+.student-account-row { padding:7px 10px; gap:7px; }
+.student-account-info { flex:1 1 150px; gap:1px; }
+.student-account-info b { font-size:.9rem; line-height:1.2; }
+.student-account-info .exercise-side-label { font-size:.72rem; line-height:1.2; }
+.student-account-row .student-class-select-label { font-size:12px; }
+.student-account-row .student-class-select-label select { padding:6px 8px; font-size:12px; }
+.student-account-row button { padding:7px 10px; font-size:12px; }
+@media (max-width:560px) {
+  .teacher-tabs { gap:4px; padding:4px; }
+  .teacher-tab { padding:9px 5px; font-size:12px; }
+  .student-account-row { gap:6px; }
+  .student-account-info { flex-basis:100%; }
+}
