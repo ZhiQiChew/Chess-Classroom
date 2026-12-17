@@ -52,7 +52,7 @@ async function student() {
   data.forEach((ex) => {
     const row = document.createElement('div');
     row.innerHTML = `<b>${esc(ex.title)}</b> `;
-    [['Study line', 'study'], ['Play vs engine', 'engine']].forEach(([label, mode]) => {
+    [['Study line', 'study'], ['Play vs engine', 'engine'], ['Play both sides', 'self']].forEach(([label, mode]) => {
       const b = document.createElement('button');
       b.textContent = label;
       b.onclick = () => {
@@ -69,17 +69,19 @@ async function student() {
 
 function play(ex, name, mode, skill) {
   const vsEngine = mode === 'engine';
+  const selfPlay = mode === 'self';
   const ch = new Chess(ex.fen), me = ch.turn();
   const attempt = crypto.randomUUID();
-  const sol = vsEngine ? [] : ex.solution || [];
+  const sol = (vsEngine || selfPlay) ? [] : ex.solution || [];
   let busy = false, ply = 0, autoTimer = null;
-  // One entry per actual board move. Undo removes the latest ply only.
+  // Keep each actual board move so Take Back can restore a complete turn.
   const history = [];
 
   app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2>
-    <p>You play ${colorName(me)}${vsEngine ? ' against the engine' : ''}.</p>
+    <p>${selfPlay ? 'Play both White and Black yourself.' : `You play ${colorName(me)}${vsEngine ? ' against the engine' : ''}.`}</p>
     <div id="board" class="board"></div>
     <p id="msg"></p>
+    <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div></section>
     <button id="takeback" disabled>↶ Take Back</button>
     <button id="retry">Retry</button>`;
   $('#back').onclick = student;
@@ -90,8 +92,13 @@ function play(ex, name, mode, skill) {
   };
 
   const msg = (t) => ($('#msg').textContent = t);
+  const undoCount = () => {
+    if (vsEngine) return 2;
+    if (selfPlay) return 1;
+    return history.length && history[history.length - 1].isAuto ? 2 : 1;
+  };
   const updateButtons = () => {
-    $('#takeback').disabled = busy || history.length === 0;
+    $('#takeback').disabled = busy || history.length < undoCount();
   };
 
   // Move rows are immutable. Undo is recorded as a separate event that points
@@ -127,28 +134,50 @@ function play(ex, name, mode, skill) {
   });
 
   const sync = (last) => {
-    const mine = ch.turn() === me && !ch.isGameOver() && !busy;
+    const mine = (selfPlay || ch.turn() === me) && !ch.isGameOver() && !busy;
     cg.set({
       fen: ch.fen(), turnColor: colorName(ch.turn()), check: ch.isCheck(),
       lastMove: last,
-      movable: { color: mine ? colorName(me) : undefined, dests: mine ? dests(ch) : new Map() }
+      movable: { color: mine ? colorName(ch.turn()) : undefined, dests: mine ? dests(ch) : new Map() }
     });
     updateButtons();
+    renderStudentMoves();
   };
 
-  async function undoOne() {
-    if (busy || !history.length) return;
+  function renderStudentMoves() {
+    const box = $('#move-list');
+    if (!box) return;
+    const moves = history.filter((entry) => entry.move);
+    if (!moves.length) { box.textContent = 'No moves yet.'; return; }
+    const rows = [];
+    for (let i = 0; i < moves.length; i += 2) {
+      const number = Math.floor(i / 2) + 1;
+      rows.push(`<div class="student-move-row"><b>${number}.</b><span>${esc(moves[i]?.move.san || '')}</span><span>${esc(moves[i + 1]?.move.san || '')}</span></div>`);
+    }
+    box.innerHTML = rows.join('');
+  }
+
+  async function undoTurn() {
+    const count = undoCount();
+    if (busy || history.length < count) return;
     if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
-    const entry = history.pop();
-    ch.undo();
+
+    // In engine mode, remove the engine reply and the player's preceding move.
+    // In study mode, also remove an automatic study reply when one exists.
+    const removed = [];
+    for (let i = 0; i < count; i++) {
+      const entry = history.pop();
+      ch.undo();
+      removed.push(entry);
+    }
     ply = history.length;
     sync();
-    await recordUndo(entry);
-    msg('Move taken back. You can continue from this position.');
+    for (const entry of removed) await recordUndo(entry);
+    msg(selfPlay ? 'Last move taken back. Continue with the side to move.' : 'Your turn has been restored. Make your move again.');
     sync();
   }
 
-  $('#takeback').onclick = () => { void undoOne(); };
+  $('#takeback').onclick = () => { void undoTurn(); };
 
   const end = () => msg(ch.isCheckmate()
     ? (ch.turn() === me ? 'Checkmate — you lost.' : 'Checkmate — you win!')
@@ -160,7 +189,7 @@ function play(ex, name, mode, skill) {
       const uci = await bestMove(ch.fen(), skill);
       const r = ch.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
       const id = await logMove(ply, r.san, ch.fen(), null, true);
-      history.push({ move: r, moveId: id });
+      history.push({ move: r, moveId: id, isAuto: true });
       ply = history.length;
       busy = false; sync([r.from, r.to]);
       if (ch.isGameOver()) end(); else msg('Your move.');
@@ -182,7 +211,7 @@ function play(ex, name, mode, skill) {
     busy = true; sync([from, to]);
     const ok = sol.length ? mv.san === sol[ply] : null;
     const id = await logMove(ply, mv.san, ch.fen(), ok, false);
-    history.push({ move: mv, moveId: id });
+    history.push({ move: mv, moveId: id, isAuto: false });
     ply = history.length;
     busy = false; sync([from, to]);
 
@@ -192,6 +221,7 @@ function play(ex, name, mode, skill) {
     }
     if (ch.isGameOver()) return end();
     if (vsEngine) return engineReply();
+    if (selfPlay) { msg(ch.turn() === 'w' ? 'Your turn — White.' : 'Your turn — Black.'); return; }
 
     if (ok === true && ply >= sol.length) return msg('Line complete — well done!');
     if (ok === true) {
@@ -201,7 +231,7 @@ function play(ex, name, mode, skill) {
         try {
           const r = ch.move(sol[ply]);
           const autoId = await logMove(ply, r.san, ch.fen(), true, true);
-          history.push({ move: r, moveId: autoId });
+          history.push({ move: r, moveId: autoId, isAuto: true });
           ply = history.length;
           busy = false; sync([r.from, r.to]);
           if (ply >= sol.length) msg('Line complete — well done!');
@@ -289,13 +319,16 @@ async function results(ex) {
     const g = {};
     rows.forEach((r) => (g[r.attempt_id] ||= []).push(r));
     $('#att').innerHTML = Object.values(g).reverse().map((a) => {
-      a.sort((x, y) => x.ply - y.ply);
       a.sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
-      return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small><div>${
-        a.map((m) => m.action === 'undo'
-          ? `<span class="undo-event">↶ Took back a move</span>`
-          : `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-fen="${esc(m.fen_after)}">${esc(m.san)}</button>`
-        ).join('')}</div></div>`;
+      const moves = a.filter((m) => m.action !== 'undo');
+      const undos = a.filter((m) => m.action === 'undo');
+      const moveRows = [];
+      for (let i = 0; i < moves.length; i += 2) {
+        const number = Math.floor(i / 2) + 1;
+        const button = (m) => m ? `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-fen="${esc(m.fen_after)}">${esc(m.san)}</button>` : '<span></span>';
+        moveRows.push(`<div class="teacher-move-row"><b>${number}.</b>${button(moves[i])}${button(moves[i + 1])}</div>`);
+      }
+      return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small><div class="teacher-move-list">${moveRows.join('')}</div>${undos.length ? `<div class="undo-summary">↶ ${undos.length} take-back event(s)</div>` : ''}</div>`;
     }).join('') || 'No attempts yet.';
     document.querySelectorAll('.mv').forEach((b) => (b.onclick = () => view.set({ fen: b.dataset.fen })));
   };
