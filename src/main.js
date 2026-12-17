@@ -807,13 +807,24 @@ async function listExercises() {
   });
 }
 
+let watchedStudent = '';
 async function results(ex) {
-  $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><div class="row"><div id="vb" class="board small"></div><div id="att">Loading…</div></div>`;
+  $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label><div class="row"><div id="vb" class="board small"></div><div id="att">Loading…</div></div>`;
   const view = Chessground($('#vb'), { fen: ex.fen, viewOnly: true });
   const rows = [];
+  const picker = $('#watch-student');
+  // Show the chosen student's latest position on the board.
+  const follow = () => {
+    if (!watchedStudent) return;
+    const last = rows.filter((r) => r.student === watchedStudent).at(-1);
+    view.set({ fen: last?.fen_after || ex.fen });
+  };
   const draw = () => {
+    const names = [...new Set([...rows.map((r) => r.student), watchedStudent].filter(Boolean))].sort((x, y) => x.localeCompare(y));
+    picker.innerHTML = '<option value="">All students</option>' + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    picker.value = watchedStudent;
     const g = {};
-    rows.forEach((r) => (g[r.attempt_id] ||= []).push(r));
+    rows.filter((r) => !watchedStudent || r.student === watchedStudent).forEach((r) => (g[r.attempt_id] ||= []).push(r));
     $('#att').innerHTML = Object.values(g).reverse().map((a) => {
       a.sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
       const moves = a.filter((m) => m.action !== 'undo');
@@ -825,14 +836,15 @@ async function results(ex) {
         moveRows.push(`<div class="teacher-move-row"><b>${number}.</b>${button(moves[i])}${button(moves[i + 1])}</div>`);
       }
       return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small><div class="teacher-move-list">${moveRows.join('')}</div>${undos.length ? `<div class="undo-summary">↶ ${undos.length} take-back event(s)</div>` : ''}</div>`;
-    }).join('') || 'No attempts yet.';
+    }).join('') || (watchedStudent ? 'No attempts from this student on this exercise yet.' : 'No attempts yet.');
     document.querySelectorAll('.mv').forEach((b) => (b.onclick = () => view.set({ fen: b.dataset.fen })));
   };
+  picker.onchange = () => { watchedStudent = picker.value; view.set({ fen: ex.fen }); draw(); follow(); };
   const { data } = await sb.from('moves').select('*').eq('exercise_id', ex.id).order('created_at');
-  rows.push(...(data || [])); draw();
+  rows.push(...(data || [])); draw(); follow();
   if (chan) sb.removeChannel(chan);
   chan = sb.channel('moves-' + ex.id)
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'moves', filter: `exercise_id=eq.${ex.id}` }, (p) => { rows.push(p.new); draw(); })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'moves', filter: `exercise_id=eq.${ex.id}` }, (p) => { rows.push(p.new); draw(); if (p.new.student === watchedStudent) follow(); })
     .subscribe();
 }
 
