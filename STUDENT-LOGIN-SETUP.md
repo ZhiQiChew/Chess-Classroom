@@ -32,7 +32,7 @@ Confirm that exactly one row was updated. Do not share the teacher password with
 
 ## 3. Create student accounts
 
-Students should register through the website's **Create a student account** link. They choose a unique username, enter their full name, email address and password, and submit the form. The username is displayed automatically in the student portal and is attached to each saved attempt. Students still sign in using their email address and password.
+Students should register through the website's **Create a student account** link. They choose a unique username, enter their email address and password, and submit the form. The username is displayed automatically in the student portal and is attached to each saved attempt. Students still sign in using their email address and password.
 
 Newly created accounts are automatically assigned the `student` role by the database trigger. Do not promote student accounts to teacher.
 
@@ -44,7 +44,7 @@ Run `supabase-student-usernames-attempts-migration.sql` once in Supabase SQL Edi
 - Adds a unique username to each student account.
 - Links newly saved moves to the signed-in student's Auth user ID.
 - Allows students to read only their own saved attempts.
-- Enables attempt saving for Opening, Middlegame and Endgame exercises.
+- Saves attempts for every exercise section: Opening, Middlegame and Endgame, across the available practice modes.
 - Links older attempts only when the old typed name uniquely matches an account's full name.
 
 Older attempts with a different manually typed name cannot be safely assigned to an account automatically. Those rows remain available to teachers but may not appear in a student's personal history.

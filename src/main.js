@@ -155,10 +155,13 @@ async function student() {
         vb.onclick = () => variationViewer(ex, vars, studentName, session.user.id);
         row.append(vb);
       }
-      const past = document.createElement('button');
-      past.textContent = 'My attempts';
-      past.onclick = () => myAttempts(ex, session.user.id);
-      row.append(past);
+      // Attempt history is enabled only for Middlegame and Endgame exercises.
+      if (['middlegame', 'endgame'].includes(ex.section)) {
+        const past = document.createElement('button');
+        past.textContent = 'My attempts';
+        past.onclick = () => myAttempts(ex, session.user.id);
+        row.append(past);
+      }
       grid.append(row);
       });
     });
@@ -169,30 +172,78 @@ async function student() {
 
 async function myAttempts(ex, userId) {
   app.innerHTML = `<p><button id="back">Back</button></p><h2>My attempts: ${esc(ex.title)}</h2>
-    <div><div id="my-board" class="board small"></div><div class="var-controls"><button id="my-start" title="Start">⏮</button><button id="my-prev" title="Back">◀</button><button id="my-next" title="Forward">▶</button><button id="my-end" title="End">⏭</button></div></div><div id="my-list">Loading…</div>`;
+    <p class="muted">Choose an attempt on the right. Select any move to review its position on the board.</p>
+    <div class="my-attempt-layout">
+      <section class="my-attempt-board-panel">
+        <div id="my-board" class="board small"></div>
+        <div class="var-controls"><button id="my-start" title="Start">⏮</button><button id="my-prev" title="Back">◀</button><button id="my-next" title="Forward">▶</button><button id="my-end" title="End">⏭</button></div>
+        <p id="my-position-label" class="muted">Select an attempt to begin.</p>
+      </section>
+      <aside class="my-attempt-sidebar">
+        <h3>Saved attempts</h3>
+        <div id="my-attempt-picker">Loading…</div>
+        <div class="my-attempt-detail"><h3>Move history</h3><div id="my-list">Select an attempt.</div></div>
+      </aside>
+    </div>`;
   $('#back').onclick = student;
   const view = Chessground($('#my-board'), { fen: ex.fen, viewOnly: true, orientation: ex.student_color || 'white' });
+  const picker = $('#my-attempt-picker');
   const box = $('#my-list');
   const { data, error } = await sb.from('moves').select('*').eq('exercise_id', ex.id).eq('user_id', userId).order('created_at').order('id');
   if (!box.isConnected) return;
-  if (error) { box.textContent = 'Could not load your attempts: ' + error.message; return; }
-  const attempts = {};
-  data.filter((m) => m.action !== 'undo').forEach((m) => (attempts[m.attempt_id] ||= []).push(m));
-  const list = Object.values(attempts).reverse(); // newest first
-  if (!list.length) { box.textContent = 'No saved attempts yet.'; return; }
-  box.innerHTML = list.map((moves, a) => `<p><small>${new Date(moves[0].created_at).toLocaleString()}</small><br>${moves.map((m, i) => `<button class="mv" data-a="${a}" data-i="${i}">${esc(m.san)}</button>`).join(' ')}</p>`).join('');
-  let a = 0, i = list[0].length - 1;
-  const show = (nextA, nextI) => {
-    a = nextA;
-    i = Math.max(-1, Math.min(list[a].length - 1, nextI));
-    view.set({ fen: i < 0 ? ex.fen : list[a][i].fen_after });
+  if (error) { picker.textContent = 'Could not load your attempts: ' + error.message; return; }
+  const grouped = new Map();
+  (data || []).forEach((row) => {
+    if (!row.attempt_id) return;
+    if (!grouped.has(row.attempt_id)) grouped.set(row.attempt_id, []);
+    grouped.get(row.attempt_id).push(row);
+  });
+  const attempts = [...grouped.entries()].map(([id, rows]) => ({
+    id,
+    rows: rows.sort((a, b) => new Date(a.created_at) - new Date(b.created_at)),
+    moves: rows.filter((r) => r.action !== 'undo'),
+    undos: rows.filter((r) => r.action === 'undo')
+  })).reverse();
+  if (!attempts.length) { picker.textContent = 'No saved attempts yet.'; box.textContent = 'Complete an exercise to save your first attempt.'; return; }
+
+  let selected = 0, cursor = -1;
+  const selectedAttempt = () => attempts[selected];
+  const show = (index) => {
+    const a = selectedAttempt();
+    cursor = Math.max(-1, Math.min(a.moves.length - 1, index));
+    view.set({ fen: cursor < 0 ? ex.fen : a.moves[cursor].fen_after });
+    $('#my-position-label').textContent = cursor < 0 ? 'Starting position' : `Position after move ${a.moves[cursor].ply || cursor + 1}`;
+    box.querySelectorAll('[data-move-index]').forEach((b) => b.classList.toggle('selected-move', Number(b.dataset.moveIndex) === cursor));
   };
-  box.querySelectorAll('.mv').forEach((b) => (b.onclick = () => show(Number(b.dataset.a), Number(b.dataset.i))));
-  $('#my-start').onclick = () => show(a, -1);
-  $('#my-prev').onclick = () => show(a, i - 1);
-  $('#my-next').onclick = () => show(a, i + 1);
-  $('#my-end').onclick = () => show(a, Infinity);
-  show(a, i);
+  const render = () => {
+    picker.innerHTML = attempts.map((a, i) => `<button type="button" class="my-attempt-choice ${i === selected ? 'active' : ''}" data-attempt-index="${i}"><b>Attempt ${attempts.length - i}</b><small>${new Date(a.rows[0].created_at).toLocaleString()}</small><span>${a.moves.length} move(s) · ${a.undos.length} takeback(s)</span></button>`).join('');
+    const a = selectedAttempt();
+    const eventRows = a.rows.map((row) => {
+      if (row.action === 'undo') {
+        const target = a.moves.find((m) => m.move_key && m.move_key === row.target_move_key);
+        const ply = Number.isInteger(Number(target?.ply)) ? Number(target.ply) : Math.max(0, Number(row.ply) - 1);
+        const moveNo = Math.floor(ply / 2) + 1;
+        const side = ply % 2 === 0 ? 'White' : 'Black';
+        return `<div class="my-undo-event"><b>↶ Move taken back</b><span>${side} move ${moveNo}${target?.san ? `: <strong>${esc(target.san)}</strong>` : ''} was removed from the board.</span></div>`;
+      }
+      const i = a.moves.indexOf(row);
+      const ply = Number.isInteger(Number(row.ply)) ? Number(row.ply) : i;
+      const moveNo = Math.floor(ply / 2) + 1;
+      const side = ply % 2 === 0 ? 'White' : 'Black';
+      return `<button type="button" class="my-history-move" data-move-index="${i}"><b>${moveNo}${side === 'White' ? '.' : '...'}</b> ${esc(row.san)}${row.engine ? ' <small>(engine)</small>' : ''}</button>`;
+    });
+    box.innerHTML = eventRows.join('') || '<p>No moves were recorded in this attempt.</p>';
+    box.querySelectorAll('[data-move-index]').forEach((b) => b.onclick = () => show(Number(b.dataset.moveIndex)));
+    show(Math.min(cursor, a.moves.length - 1));
+    picker.querySelectorAll('[data-attempt-index]').forEach((b) => b.onclick = () => {
+      selected = Number(b.dataset.attemptIndex); cursor = -1; render();
+    });
+  };
+  $('#my-start').onclick = () => show(-1);
+  $('#my-prev').onclick = () => show(cursor - 1);
+  $('#my-next').onclick = () => show(cursor + 1);
+  $('#my-end').onclick = () => show(Infinity);
+  render();
 }
 
 function studentRegister() {
@@ -202,7 +253,6 @@ function studentRegister() {
     <p>Choose a username and register with your email. Your teacher will need to approve your account before you can practise. Use your email and password to sign in.</p>
     <form id="student-register-form">
       <label>Username<input id="register-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username" placeholder="3–24 letters, numbers or underscores" required></label>
-      <label>Full name<input id="register-name" type="text" maxlength="60" autocomplete="name" placeholder="Your full name" required></label>
       <label>Email address<input id="register-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
       <label>Password<input id="register-password" type="password" minlength="8" autocomplete="new-password" placeholder="At least 8 characters" required></label>
       <label>Confirm password<input id="register-confirm" type="password" minlength="8" autocomplete="new-password" placeholder="Enter your password again" required></label>
@@ -216,14 +266,12 @@ function studentRegister() {
   $('#student-register-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const username = $('#register-username').value.trim().toLowerCase();
-    const name = $('#register-name').value.trim();
     const email = $('#register-email').value.trim();
     const password = $('#register-password').value;
     const confirm = $('#register-confirm').value;
     const button = $('#student-register');
     const message = $('#register-message');
     if (!/^[a-z0-9_]{3,24}$/.test(username)) { message.textContent = 'Username must be 3–24 characters using letters, numbers or underscores.'; return; }
-    if (!name) { message.textContent = 'Please enter your full name.'; return; }
     if (password.length < 8) { message.textContent = 'Your password must contain at least 8 characters.'; return; }
     if (password !== confirm) { message.textContent = 'The passwords do not match.'; return; }
 
@@ -232,7 +280,7 @@ function studentRegister() {
     const { data, error } = await sb.auth.signUp({
       email,
       password,
-      options: { data: { username, full_name: name } }
+      options: { data: { username } }
     });
     button.disabled = false;
     if (error) {
@@ -365,7 +413,7 @@ function play(ex, name, mode, skill, userId) {
     $('#hint-msg').textContent = `Hint: the next move is ${expected}.`;
   };
   $('#retry').onclick = () => {
-    if (confirm('Start a new attempt? Your previous attempt will be kept for your teacher.')) {
+    if (confirm(record ? 'Start a new attempt? Your previous attempt will be kept for your teacher.' : 'Start a new attempt? Opening attempts are not saved.')) {
       play(ex, name, mode, skill, userId);
     }
   };
@@ -380,7 +428,8 @@ function play(ex, name, mode, skill, userId) {
     $('#takeback').disabled = busy || history.length < undoCount();
   };
 
-  const record = true; // Save attempts for every section, including Opening.
+  // Save attempt history only for Middlegame and Endgame exercises. Opening is intentionally excluded.
+  const record = ['middlegame', 'endgame'].includes(ex.section);
 
   // Move rows are immutable. Undo is recorded as a separate event that points
   // to the move being reversed, preserving the complete attempt history.
@@ -949,7 +998,15 @@ async function results(ex) {
         const button = (m) => m ? `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-id="${esc(m.attempt_id)}" data-i="${moves.indexOf(m)}">${esc(m.san)}</button>` : '<span></span>';
         moveRows.push(`<div class="teacher-move-row"><b>${number}.</b>${button(moves[i])}${button(moves[i + 1])}</div>`);
       }
-      return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small> <button type="button" class="del-att" data-id="${esc(a[0].attempt_id)}">Delete attempt</button><div class="teacher-move-list">${moveRows.join('')}</div>${undos.length ? `<div class="undo-summary">↶ ${undos.length} take-back event(s)</div>` : ''}</div>`;
+      const undoDetails = undos.map((u) => {
+        const target = moves.find((m) => m.move_key && m.move_key === u.target_move_key);
+        if (!target) return '<div class="undo-event">↶ A move was taken back (move details unavailable).</div>';
+        const ply = Number.isInteger(Number(target.ply)) ? Number(target.ply) : 0;
+        const moveNo = Math.floor(ply / 2) + 1;
+        const side = ply % 2 === 0 ? 'White' : 'Black';
+        return `<div class="undo-event">↶ Move removed: ${side} move ${moveNo} — <b>${esc(target.san)}</b></div>`;
+      }).join('');
+      return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small> <button type="button" class="del-att" data-id="${esc(a[0].attempt_id)}">Delete attempt</button><div class="teacher-move-list">${moveRows.join('')}</div>${undoDetails}</div>`;
     }).join('') || (watchedStudent ? 'No attempts from this student on this exercise yet.' : 'No attempts yet.');
     document.querySelectorAll('.del-att').forEach((b) => (b.onclick = () => remove('attempt_id', b.dataset.id, 'Delete this attempt? This cannot be undone.')));
     document.querySelectorAll('.mv').forEach((b) => (b.onclick = () => showMove(b.dataset.id, Number(b.dataset.i))));
