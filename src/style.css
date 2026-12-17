@@ -214,7 +214,6 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 }
 
 /* v14: engine levels and variations */
-.exercise-row, .teacher-exercise-card { flex-wrap: wrap; }
 .engine-levels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; max-width: 640px; margin-top: 16px; }
 .engine-level { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0; padding: 16px 8px; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; }
 .engine-level:hover { border-color: var(--green); background: var(--green-soft); }
@@ -232,3 +231,15 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .var-item b { min-width: 140px; }
 .var-item .var-text { flex: 1 1 240px; color: var(--muted); overflow-wrap: anywhere; }
 .var-item button { margin: 0; }
+
+/* v14.1: one exercise per row */
+.exercise-grid, .teacher-exercise-grid { grid-template-columns: 1fr; }
+.exercise-row, .teacher-exercise-card { width: 100%; }
+.exercise-row b { flex: 1 1 200px; min-width: 160px; }
+.teacher-exercise-card { flex-wrap: nowrap; }
+.teacher-exercise-card .o { flex: 1 1 200px; min-width: 160px; }
+.teacher-exercise-card .v, .teacher-exercise-card .d { flex: 0 0 auto; margin: 0; white-space: nowrap; }
+@media (max-width: 720px) {
+  .teacher-exercise-card { flex-wrap: wrap; }
+  .teacher-exercise-card .o { flex: 1 0 100%; }
+}
