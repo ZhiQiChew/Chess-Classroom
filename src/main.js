@@ -1016,7 +1016,7 @@ async function manageExerciseVisibility(ex, row) {
   const existing = row.nextElementSibling;
   if (existing?.classList.contains('visibility-panel')) { existing.remove(); return; }
   const panel = document.createElement('div'); panel.className = 'visibility-panel'; panel.textContent = 'Loading visibility settings…'; row.after(panel);
-  const [{ data: classes, error: ce }, { data: students, error: se }, { data: hidden, error: he }, { data: roles }] = await Promise.all([
+  const [{ data: classes, error: ce }, { data: students, error: se }, { data: allowed, error: he }, { data: roles }] = await Promise.all([
     sb.from('chess_classes').select('*').order('name'),
     sb.rpc('list_students'),
     sb.from('exercise_visibility').select('*').eq('exercise_id', ex.id),
@@ -1024,11 +1024,11 @@ async function manageExerciseVisibility(ex, row) {
   ]);
   if (ce || se || he) { panel.textContent = `Could not load visibility settings: ${ce?.message || se?.message || he?.message}`; return; }
   const roleMap = Object.fromEntries((roles || []).map(r => [r.user_id, r]));
-  const isHidden = (kind, id) => (hidden || []).some(h => h.target_type === kind && h.target_id === id);
-  panel.innerHTML = `<h4>Hide “${esc(ex.title)}” from</h4><p class="muted">Hidden exercises will not appear in the selected students’ exercise list.</p>
-    <div class="visibility-targets"><div><b>Classes</b>${(classes || []).map(c => `<label><input type="checkbox" data-kind="class" data-id="${c.id}" ${isHidden('class',c.id)?'checked':''}> ${esc(c.name)}</label>`).join('') || '<span class="muted">No classes</span>'}</div>
-    <div><b>Individual students</b>${(students || []).map(st => `<label><input type="checkbox" data-kind="student" data-id="${st.user_id}" ${isHidden('student',st.user_id)?'checked':''}> ${esc(roleMap[st.user_id]?.username || st.full_name || st.email)}</label>`).join('')}</div></div>
-    <small class="muted">Tick a box to hide the exercise; untick it to show it again.</small>`;
+  const isAllowed = (kind, id) => (allowed || []).some(v => v.target_type === kind && v.target_id === id);
+  panel.innerHTML = `<h4>Show “${esc(ex.title)}” to</h4><p class="muted">Exercises are hidden from all students by default. Select the classes or individual students who can access this exercise.</p>
+    <div class="visibility-targets"><div><b>Classes</b>${(classes || []).map(c => `<label><input type="checkbox" data-kind="class" data-id="${c.id}" ${isAllowed('class',c.id)?'checked':''}> ${esc(c.name)}</label>`).join('') || '<span class="muted">No classes</span>'}</div>
+    <div><b>Individual students</b>${(students || []).map(st => `<label><input type="checkbox" data-kind="student" data-id="${st.user_id}" ${isAllowed('student',st.user_id)?'checked':''}> ${esc(roleMap[st.user_id]?.username || st.full_name || st.email)}</label>`).join('')}</div></div>
+    <small class="muted">Tick a box to allow access; untick it to remove access.</small>`;
   panel.querySelectorAll('input[type=checkbox]').forEach(input => input.onchange = async () => {
     input.disabled = true;
     const payload = { exercise_id: ex.id, target_type: input.dataset.kind, target_id: input.dataset.id };
