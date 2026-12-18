@@ -36,7 +36,7 @@ function numbered(fen, moves) {
 function renderRoute() {
   const route = location.hash.replace(/^#/, '').replace(/\/$/, '') || '/';
   if (route === '/student-login') studentLogin();
-  else if (route === '/student-register') studentRegister();
+  else if (route === '/student-register' || route.startsWith('/student-register/')) studentRegister(route.split('/')[2] || '');
   else if (route === '/teacher-login') teacherLogin();
   else if (route === '/student') student();
   else if (route === '/teacher') teacher();
@@ -246,7 +246,11 @@ async function myAttempts(ex, userId) {
   render();
 }
 
-function studentRegister() {
+function studentRegister(registrationToken = '') {
+  if (!registrationToken) {
+    app.innerHTML = `<main class="auth-card"><h1>Student registration</h1><p>Please use the registration link shared by your teacher. Each teacher has a separate registration link.</p><p><a href="#/student-login">Student sign in</a></p></main>`;
+    return;
+  }
   app.innerHTML = `<main class="auth-card">
     <p class="auth-eyebrow">CHESS CLASSROOM</p>
     <h1>Create your student account</h1>
@@ -280,7 +284,7 @@ function studentRegister() {
     const { data, error } = await sb.auth.signUp({
       email,
       password,
-      options: { data: { username } }
+      options: { data: { username, registration_token: registrationToken } }
     });
     button.disabled = false;
     if (error) {
@@ -781,6 +785,7 @@ async function teacher() {
       <button type="button" class="teacher-tab" data-teacher-tab="exercises">Exercises</button>
     </nav>
     <section class="teacher-tab-panel active" id="teacher-tab-people">
+      <h2>Student registration link</h2><div id="teacher-registration-link"><button id="create-registration-link" type="button">Generate my student registration link</button><p class="muted">Students who register through this link will automatically belong to your account.</p></div>
       <h2>Class management</h2><div id="class-manager">Loading…</div>
       <h2>Student accounts</h2><div id="students">Loading…</div>
     </section>
@@ -803,6 +808,15 @@ async function teacher() {
     };
   });
   $('#out').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
+  $('#create-registration-link').onclick = async () => {
+    const button = $('#create-registration-link'); button.disabled = true; button.textContent = 'Generating…';
+    const { data, error } = await sb.rpc('get_teacher_registration_token');
+    button.disabled = false; button.textContent = 'Generate my student registration link';
+    if (error || !data) { alert('Could not create registration link: ' + (error?.message || 'No link returned')); return; }
+    const link = `${location.origin}${location.pathname}#/student-register/${data}`;
+    $('#teacher-registration-link').innerHTML = `<p>Share this link with your students:</p><input id="teacher-registration-url" readonly value="${esc(link)}"><button id="copy-registration-link" type="button">Copy link</button><p class="muted">Only students registering through this link will be assigned to your account.</p>`;
+    $('#copy-registration-link').onclick = async () => { try { await navigator.clipboard.writeText(link); $('#copy-registration-link').textContent = 'Copied'; } catch { $('#teacher-registration-url').select(); document.execCommand('copy'); $('#copy-registration-link').textContent = 'Copied'; } };
+  };
   $('#exercise-section').onchange = fillImportSubsections;
   listClasses();
   listStudents();
