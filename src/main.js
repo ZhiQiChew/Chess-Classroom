@@ -113,7 +113,7 @@ async function student() {
   const list = $('#list');
   if (error) return (list.textContent = error.message);
   if (!data.length) { list.textContent = 'No exercises yet.'; return; }
-  const sections = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']];
+  const sections = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame'], ['checkmate', 'Checkmate']];
   const varsByEx = {};
   const { data: vdata } = await sb.from('variations').select('*').order('created_at');
   (vdata || []).forEach((v) => (varsByEx[v.exercise_id] ||= []).push(v));
@@ -155,8 +155,8 @@ async function student() {
         vb.onclick = () => variationViewer(ex, vars, studentName, session.user.id);
         row.append(vb);
       }
-      // Attempt history is enabled only for Middlegame and Endgame exercises.
-      if (['middlegame', 'endgame'].includes(ex.section)) {
+      // Attempt history is enabled for Middlegame, Endgame and Checkmate exercises.
+      if (['middlegame', 'endgame', 'checkmate'].includes(ex.section)) {
         const past = document.createElement('button');
         past.textContent = 'My attempts';
         past.onclick = () => myAttempts(ex, session.user.id);
@@ -432,8 +432,8 @@ function play(ex, name, mode, skill, userId) {
     $('#takeback').disabled = busy || history.length < undoCount();
   };
 
-  // Save attempt history only for Middlegame and Endgame exercises. Opening is intentionally excluded.
-  const record = ['middlegame', 'endgame'].includes(ex.section);
+  // Save attempt history for Middlegame, Endgame and Checkmate exercises. Opening is intentionally excluded.
+  const record = ['middlegame', 'endgame', 'checkmate'].includes(ex.section);
 
   // Move rows are immutable. Undo is recorded as a separate event that points
   // to the move being reversed, preserving the complete attempt history.
@@ -747,7 +747,7 @@ function parseChapter(pgn) {
 let chan;
 let teacherSelectedSection = 'opening';
 let teacherSubsections = [];
-const SECTIONS = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame']];
+const SECTIONS = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgame', 'Endgame'], ['checkmate', 'Checkmate']];
 
 // Splits one section's exercises by subsection. `sub` is undefined when the section has none.
 function groupBySubsection(exercises, subs, section) {
@@ -791,7 +791,7 @@ async function teacher() {
     </section>
     <section class="teacher-tab-panel" id="teacher-tab-import">
       <h2>Import from a Lichess study</h2>
-      <label>Section <select id="exercise-section"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option></select></label>
+      <label>Section <select id="exercise-section"><option value="opening">Opening</option><option value="middlegame">Middlegame</option><option value="endgame">Endgame</option><option value="checkmate">Checkmate</option></select></label>
       <label>Subsection <select id="exercise-subsection"></select></label><br>
       <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>
       <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
