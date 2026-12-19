@@ -547,3 +547,8 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
   #students .student-class-select-label { grid-column: 1; }
   #students .student-account-row button { grid-column: auto; justify-self: end; }
 }
+
+/* Import preview: one independently configurable board per chapter. */
+.import-position-preview { margin: 1rem 0; padding: 1rem; border: 1px solid #8886; border-radius: 8px; }
+.import-position-preview .board { margin: .5rem 0; }
+.import-position-preview label { display: inline-block; margin: .4rem .4rem .4rem 0; }

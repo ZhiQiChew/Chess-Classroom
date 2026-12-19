@@ -186,7 +186,7 @@ async function myAttempts(ex, userId) {
       </aside>
     </div>`;
   $('#back').onclick = student;
-  const view = Chessground($('#my-board'), { fen: ex.fen, viewOnly: true, orientation: ex.student_color || 'white' });
+  const view = Chessground($('#my-board'), { fen: ex.fen, viewOnly: true, orientation: ex.board_orientation || ex.student_color || 'white' });
   const picker = $('#my-attempt-picker');
   const box = $('#my-list');
   const { data, error } = await sb.from('moves').select('*').eq('exercise_id', ex.id).eq('user_id', userId).order('created_at').order('id');
@@ -358,7 +358,7 @@ function variationViewer(ex, vars, name, userId) {
         <button type="button" id="vplay">Practise this line</button>
       </aside>
     </div>`;
-  const cg = Chessground($('#board'), { fen: ex.fen, orientation: side, viewOnly: true });
+  const cg = Chessground($('#board'), { fen: ex.fen, orientation: ex.board_orientation || side, viewOnly: true });
   function renderMoves() {
     const box = $('#vmoves');
     box.innerHTML = numbered(ex.fen, current.moves).map((m) => `${m.prefix ? `<span class="mn">${m.prefix}</span>` : ''}<button type="button" class="vm ${m.idx === pos ? 'active' : ''}" data-pos="${m.idx}">${esc(m.san)}</button>`).join('');
@@ -465,7 +465,7 @@ function play(ex, name, mode, skill, userId) {
   }
 
   const cg = Chessground($('#board'), {
-    fen: ch.fen(), orientation: colorName(me),
+    fen: ch.fen(), orientation: ex.board_orientation || colorName(me),
     movable: { free: false, events: { after: (from, to) => { void onMove(from, to); } } }
   });
 
@@ -575,7 +575,7 @@ function play(ex, name, mode, skill, userId) {
       const board = $('#board');
       const file = square.charCodeAt(0) - 97;
       const rank = Number(square[1]);
-      const orientation = side === me ? colorName(me) : colorName(me === 'w' ? 'b' : 'w');
+      const orientation = ex.board_orientation || colorName(me);
       const col = orientation === 'white' ? file : 7 - file;
       const row = orientation === 'white' ? 8 - rank : rank - 1;
       const size = board.clientWidth / 8;
@@ -741,7 +741,10 @@ function parseChapter(pgn) {
     for (let k = 0; k < at; k++) { if (turn === 'b') num++; turn = turn === 'w' ? 'b' : 'w'; }
     return { name: `Variation ${n + 1} (${num}${turn === 'w' ? '.' : '…'}${moves[at]})`.slice(0, 60), moves };
   });
-  return { title: tags.ChapterName || tags.Event || 'Chapter', fen, solution: mainN, variations };
+  const orientationTag = Object.entries(tags).find(([k]) => /^(orientation|boardorientation)$/i.test(k))?.[1]?.toLowerCase();
+  const student_color = fen.split(' ')[1] === 'b' ? 'black' : 'white';
+  const orientation = ['white', 'black'].includes(orientationTag) ? orientationTag : student_color;
+  return { title: tags.ChapterName || tags.Event || 'Chapter', fen, student_color, orientation, solution: mainN, variations };
 }
 
 let chan;
@@ -795,7 +798,7 @@ async function teacher() {
       <label>Subsection <select id="exercise-subsection"></select></label><br>
       <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>
       <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
-      <button id="imp">Import</button> <span id="imsg"></span>
+      <button id="preview-import" type="button">Preview positions</button> <button id="imp">Import</button> <span id="imsg"></span><div id="import-preview"></div>
     </section>
     <section class="teacher-tab-panel" id="teacher-tab-exercises">
       <h2>Exercises</h2><div id="exs"></div><div id="res"></div>
@@ -820,23 +823,51 @@ async function teacher() {
   $('#exercise-section').onchange = fillImportSubsections;
   listClasses();
   listStudents();
+  let previewChapters = null, previewSource = '';
+  const sourceKey = () => JSON.stringify([$('#url').value.trim(), $('#pgn').value.trim()]);
+  const loadImport = async () => {
+    const key = sourceKey();
+    if (previewChapters && previewSource === key) return previewChapters;
+    let text = $('#pgn').value.trim();
+    if (!text) {
+      const id = $('#url').value.match(/study\/([A-Za-z0-9]{8})/)?.[1];
+      if (!id) throw new Error('No study ID found in the URL');
+      const r = await fetch(`https://lichess.org/api/study/${id}.pgn`);
+      if (!r.ok) throw new Error(`Lichess returned ${r.status} (private study? paste the PGN instead)`);
+      text = await r.text();
+    }
+    const chapters = text.trim().split(/\n\s*\n(?=\[Event )/).map(parseChapter).filter(Boolean).map(c => ({ ...c, id: crypto.randomUUID() }));
+    if (!chapters.length) throw new Error('No readable chapters found');
+    previewChapters = chapters; previewSource = key;
+    return chapters;
+  };
+  const showPreview = chapters => {
+    const panel = $('#import-preview'); panel.innerHTML = '';
+    chapters.forEach(c => {
+      const row = document.createElement('div'); row.className = 'import-position-preview';
+      row.innerHTML = `<b>${esc(c.title)}</b><p>Side to move: ${c.fen.split(' ')[1] === 'b' ? 'Black' : 'White'}</p><div class="board small"></div><label>Board orientation <select class="preview-orientation"><option value="white">White at bottom</option><option value="black">Black at bottom</option></select></label> <button type="button" class="preview-flip">Flip board</button><label>Student plays <select class="preview-side"><option value="white">White</option><option value="black">Black</option></select></label>`;
+      panel.append(row);
+      const board = Chessground(row.querySelector('.board'), { fen: c.fen, orientation: c.orientation, viewOnly: true });
+      const orientation = row.querySelector('.preview-orientation'), side = row.querySelector('.preview-side');
+      orientation.value = c.orientation; side.value = c.student_color;
+      orientation.onchange = () => { c.orientation = orientation.value; board.set({ orientation: c.orientation }); };
+      side.onchange = () => { c.student_color = side.value; };
+      row.querySelector('.preview-flip').onclick = () => { orientation.value = orientation.value === 'white' ? 'black' : 'white'; orientation.onchange(); };
+    });
+  };
+  $('#preview-import').onclick = async () => {
+    const msg = $('#imsg'); msg.textContent = 'Loading…';
+    try { showPreview(await loadImport()); msg.textContent = 'Review the positions before importing.'; }
+    catch (e) { msg.textContent = e.message; }
+  };
   $('#imp').onclick = async () => {
     const imsg = $('#imsg'); imsg.textContent = 'Importing…';
     try {
-      let text = $('#pgn').value.trim();
-      if (!text) {
-        const id = $('#url').value.match(/study\/([A-Za-z0-9]{8})/)?.[1];
-        if (!id) throw new Error('No study ID found in the URL');
-        const r = await fetch(`https://lichess.org/api/study/${id}.pgn`);
-        if (!r.ok) throw new Error(`Lichess returned ${r.status} (private study? paste the PGN instead)`);
-        text = await r.text();
-      }
-      const parsed = text.trim().split(/\n\s*\n(?=\[Event )/).map(parseChapter).filter(Boolean).map((c) => ({ ...c, id: crypto.randomUUID() }));
-      if (!parsed.length) throw new Error('No readable chapters found');
+      const parsed = await loadImport();
       const section = $('#exercise-section').value;
       const subsection = $('#exercise-subsection').value;
       const extra = subsection ? { section, subsection_id: subsection } : { section };
-      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, ...row }) => ({ ...row, ...extra })));
+      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, orientation, ...row }) => ({ ...row, board_orientation: orientation, ...extra })));
       if (error) throw error;
       const varRows = parsed.flatMap((c) => c.variations.map((v) => ({ exercise_id: c.id, name: v.name, moves: v.moves })));
       let note = '';
@@ -991,7 +1022,7 @@ async function listExercises() {
     items.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row teacher-row';
-      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="visibility-btn">Visibility</button><button class="d">Delete</button>`;
+      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><select class="exercise-orientation-select" aria-label="Board orientation"><option value="white">Board: White</option><option value="black">Board: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="visibility-btn">Visibility</button><button class="d">Delete</button>`;
       const placeSelect = row.querySelector('.exercise-section-select');
       const sideSelect = row.querySelector('.exercise-side-select');
       sideSelect.value = ex.student_color || 'white';
@@ -1001,6 +1032,15 @@ async function listExercises() {
         sideSelect.disabled = false;
         if (error) { alert('Could not update the student side: ' + error.message); sideSelect.value = ex.student_color || 'white'; }
         else ex.student_color = sideSelect.value;
+      };
+      const orientationSelect = row.querySelector('.exercise-orientation-select');
+      orientationSelect.value = ex.board_orientation || ex.student_color || 'white';
+      orientationSelect.onchange = async () => {
+        orientationSelect.disabled = true;
+        const { error } = await sb.from('exercises').update({ board_orientation: orientationSelect.value }).eq('id', ex.id);
+        orientationSelect.disabled = false;
+        if (error) { alert('Could not update board orientation: ' + error.message); orientationSelect.value = ex.board_orientation || ex.student_color || 'white'; }
+        else ex.board_orientation = orientationSelect.value;
       };
       const current = `${section}|${sub?.id || ''}`;
       placeSelect.value = current;
@@ -1057,7 +1097,7 @@ async function manageExerciseVisibility(ex, row) {
 let watchedStudent = '';
 async function results(ex) {
   $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label> <button type="button" id="del-student" hidden></button><div class="row"><div><div id="vb" class="board small"></div><div class="var-controls"><button type="button" id="at-start" title="Start">⏮</button><button type="button" id="at-prev" title="Back">◀</button><button type="button" id="at-next" title="Forward">▶</button><button type="button" id="at-end" title="End">⏭</button></div></div><div id="att">Loading…</div></div>`;
-  const view = Chessground($('#vb'), { fen: ex.fen, viewOnly: true });
+  const view = Chessground($('#vb'), { fen: ex.fen, orientation: ex.board_orientation || ex.student_color || 'white', viewOnly: true });
   const rows = [];
   const picker = $('#watch-student');
   // Show the chosen student's latest position on the board.
@@ -1162,7 +1202,7 @@ async function variationEditor(ex) {
     <h3>Saved variations</h3><div id="ve-list">Loading…</div>`;
   const msg = (t) => ($('#ve-msg').textContent = t);
   const cg = Chessground($('#vb'), {
-    fen: ex.fen, orientation: ex.student_color === 'black' ? 'black' : 'white',
+    fen: ex.fen, orientation: ex.board_orientation || (ex.student_color === 'black' ? 'black' : 'white'),
     movable: { free: false, events: { after: (from, to) => onMove(from, to) } }
   });
 
