@@ -201,6 +201,7 @@ async function student() {
         b.textContent = modeLabel;
         b.onclick = () => {
           if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
+          else if (selectedSection === 'opening' && mode === 'study') openingMode(ex, varsByEx[ex.id] || [], studentName, session.user.id);
           else play(ex, studentName, mode, 4, session.user.id, varsByEx[ex.id] || []);
         };
         row.append(b);
@@ -405,17 +406,36 @@ function engineSetup(ex, name, userId) {
   app.querySelectorAll('.engine-level').forEach((b) => { b.onclick = () => play(ex, name, 'engine', Number(b.dataset.level), userId); });
 }
 
-function variationViewer(ex, vars, name, userId) {
+function openingMode(ex, vars, name, userId) {
+  app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2><p>Choose how to practise the opening.</p><button id="one-side">Play one side</button> <button id="two-sides">Play two sides</button>`;
+  $('#back').onclick = student;
+  $('#one-side').onclick = () => variationViewer(ex, vars, name, userId, 'study');
+  $('#two-sides').onclick = () => variationViewer(ex, vars, name, userId, 'self');
+}
+
+function variationViewer(ex, vars, name, userId, mode = 'study') {
   const side = ex.student_color === 'black' ? 'black' : 'white';
   const options = [];
   if (ex.solution?.length) options.push({ name: 'Main line', moves: ex.solution });
-  vars.forEach((v) => options.push({ name: v.name, moves: v.moves }));
+  vars.forEach((v) => options.push({ name: v.name, moves: v.moves || [] }));
+  // Group each branch by its first divergence from the main line. Full saved
+  // move lists include nested continuations, so every line remains selectable.
+  const groups = new Map();
+  const main = ex.solution || [];
+  options.forEach((o, i) => {
+    if (!i) return;
+    let d = 0; while (d < o.moves.length && d < main.length && o.moves[d] === main[d]) d++;
+    const key = JSON.stringify(o.moves.slice(0, Math.min(d + 1, o.moves.length)));
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(i);
+  });
+  const groupedOptions = `<option value="0">Main line</option>` + [...groups.values()].map((indices, g) => `<optgroup label="Variation ${g + 1}">${indices.map((i, n) => `<option value="${i}">Line ${n + 1}</option>`).join('')}</optgroup>`).join('');
   let current = options[0], pos = 0, ch = new Chess(ex.fen);
   app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)} — variations</h2>
     <div class="student-game-layout">
       <div class="board-wrap"><div id="board" class="board"></div></div>
       <aside class="student-game-sidebar">
-        <label>Variation <select id="vsel">${options.map((o, i) => `<option value="${i}">${esc(o.name)}</option>`).join('')}</select></label>
+        <label>Variation <select id="vsel">${groupedOptions}</select></label>
         <div class="var-controls"><button type="button" id="vstart" title="Start">⏮</button><button type="button" id="vprev" title="Back">◀</button><button type="button" id="vnext" title="Forward">▶</button><button type="button" id="vend" title="End">⏭</button></div>
         <div id="vmoves" class="var-moves"></div>
         <button type="button" id="vplay">Practise this line</button>
@@ -437,13 +457,13 @@ function variationViewer(ex, vars, name, userId) {
     cg.set({ fen: ch.fen(), lastMove: last, check: ch.isCheck() });
     renderMoves();
   }
-  $('#back').onclick = student;
+  $('#back').onclick = () => (ex.section || 'opening') === 'opening' ? openingMode(ex, vars, name, userId) : student();
   $('#vsel').onchange = (e) => { current = options[Number(e.target.value)]; go(0); };
   $('#vstart').onclick = () => go(0);
   $('#vprev').onclick = () => go(pos - 1);
   $('#vnext').onclick = () => go(pos + 1);
   $('#vend').onclick = () => go(current.moves.length);
-  $('#vplay').onclick = () => play({ ...ex, title: `${ex.title} — ${current.name}`, solution: current.moves }, name, 'study', 4, userId);
+  $('#vplay').onclick = () => play({ ...ex, title: `${ex.title} — ${current.name}`, solution: current.moves }, name, mode, 4, userId, vars);
   go(0);
 }
 
@@ -1248,7 +1268,8 @@ async function listExercises() {
         if (error) { alert('Could not move the exercise: ' + error.message); placeSelect.value = current; placeSelect.disabled = false; }
         else listExercises();
       };
-      row.querySelector('.edit-position').onclick = () => openPositionEditor(ex);
+      if (section === 'opening') row.querySelector('.edit-position').remove();
+      else row.querySelector('.edit-position').onclick = () => openPositionEditor(ex);
       row.querySelector('.visibility-btn').onclick = () => manageExerciseVisibility(ex, row);
       if (section === 'opening') row.querySelector('.o').remove();
       else row.querySelector('.o').onclick = () => results(ex);
@@ -1397,6 +1418,7 @@ async function variationEditor(ex) {
       </div>
     </div>
     <h3>Saved variations</h3><div id="ve-list">Loading…</div>`;
+  $('#res').scrollIntoView({ behavior: 'smooth', block: 'start' });
   const msg = (t) => ($('#ve-msg').textContent = t);
   const cg = Chessground($('#vb'), {
     fen: ex.fen, orientation: ex.board_orientation || (ex.student_color === 'black' ? 'black' : 'white'),
