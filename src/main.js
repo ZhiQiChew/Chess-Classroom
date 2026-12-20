@@ -310,22 +310,28 @@ function studentRegister(registrationToken = '') {
   });
 }
 
+// Username sign-in is handled server-side so email addresses are not exposed.
+async function signInIdentifier(identifier, password) {
+  const value = identifier.trim();
+  if (value.includes('@')) return sb.auth.signInWithPassword({ email: value, password });
+  const { data, error } = await sb.functions.invoke('username-login', { body: { username: value, password } });
+  if (error || !data?.access_token || !data?.refresh_token) return { error: error || new Error('Sign in failed') };
+  return sb.auth.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
+}
+
 function studentLogin() {
   app.innerHTML = `<main class="auth-card"><h1>Student sign in</h1>
-    <p>Use the email address and password provided by your teacher.</p>
-    <label>Email<br><input id="student-email" type="email" autocomplete="username" placeholder="Student email"></label><br>
+    <p>Use your username or email and password.</p>
+    <label>Username or email<br><input id="student-email" type="text" autocomplete="username" placeholder="Student username or email"></label><br>
     <label>Password<br><input id="student-password" type="password" autocomplete="current-password" placeholder="Password"></label><br>
     <button id="student-login">Sign in</button><p id="student-error" role="alert"></p><p><a href="#/student-register">New student? Create an account</a></p><p><a href="#/teacher-login">Teacher login</a> · <a href="#/">Home</a></p></main>`;
   $('#student-login').onclick = async () => {
     const button = $('#student-login');
     button.disabled = true;
     $('#student-error').textContent = 'Signing in…';
-    const { error } = await sb.auth.signInWithPassword({
-      email: $('#student-email').value.trim(),
-      password: $('#student-password').value
-    });
+    const { error } = await signInIdentifier($('#student-email').value, $('#student-password').value);
     button.disabled = false;
-    if (error) $('#student-error').textContent = 'Sign in failed. Check your email and password.';
+    if (error) $('#student-error').textContent = 'Sign in failed. Check your username or email and password.';
     else {
       try { const role = await currentRole(); if (role !== 'student') { await sb.auth.signOut(); $('#student-error').textContent = 'This account is not assigned a student role. Contact your teacher.'; } else location.hash = '/student'; }
       catch (e) { await sb.auth.signOut(); $('#student-error').textContent = 'Could not verify account role: ' + e.message; }
@@ -669,15 +675,15 @@ function play(ex, name, mode, skill, userId) {
 /* ---------------- Teacher ---------------- */
 function teacherLogin() {
   app.innerHTML = `<main class="auth-card"><h1>Teacher sign in</h1><p>Use your teacher account credentials.</p>
-    <label>Email<br><input id="teacher-email" type="email" autocomplete="username" placeholder="Teacher email"></label><br>
+    <label>Username or email<br><input id="teacher-email" type="text" autocomplete="username" placeholder="Teacher username or email"></label><br>
     <label>Password<br><input id="teacher-password" type="password" autocomplete="current-password" placeholder="Password"></label><br>
     <button id="teacher-login">Sign in</button><p id="teacher-error" role="alert"></p>
     <p><a href="#/student-login">Student login</a> · <a href="#/">Home</a></p></main>`;
   $('#teacher-login').onclick = async () => {
     const button = $('#teacher-login'); button.disabled = true; $('#teacher-error').textContent = 'Signing in…';
-    const { error } = await sb.auth.signInWithPassword({ email: $('#teacher-email').value.trim(), password: $('#teacher-password').value });
+    const { error } = await signInIdentifier($('#teacher-email').value, $('#teacher-password').value);
     button.disabled = false;
-    if (error) { $('#teacher-error').textContent = 'Sign in failed. Check your email and password.'; return; }
+    if (error) { $('#teacher-error').textContent = 'Sign in failed. Check your username or email and password.'; return; }
     try { const role = await currentRole(); if (role !== 'teacher') { await sb.auth.signOut(); $('#teacher-error').textContent = 'This account is not assigned a teacher role.'; } else location.hash = '/teacher'; }
     catch (e) { await sb.auth.signOut(); $('#teacher-error').textContent = 'Could not verify account role: ' + e.message; }
   };
