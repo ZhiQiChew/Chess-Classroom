@@ -280,6 +280,7 @@ async function student() {
         b.textContent = modeLabel;
         b.onclick = () => {
           if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
+          else if (selectedSection === 'opening' && mode === 'study') variationViewer(ex, varsByEx[ex.id] || [], studentName, session.user.id, 'study');
           else play(ex, studentName, mode, 4, session.user.id, varsByEx[ex.id] || []);
         };
         row.append(b);
@@ -556,8 +557,6 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
         ${openingStudy ? `<div class="opening-study-options">
           <div class="mode-toggle"><button type="button" id="study-mode" ${!selfPlay ? 'disabled' : ''}>Play one side</button>
           <button type="button" id="both-sides" ${selfPlay ? 'disabled' : ''}>Play two sides</button></div>
-          <h3 class="line-chooser-title">Choose a line</h3>
-          <div id="line-chooser" class="line-chooser">${lineChooserHTML(ex.fen, mainStudyMoves, savedVariations, ex.studyVariationIndex || 0)}</div>
           <p id="study-current-line" aria-live="polite"></p>
         </div>` : ''}
         <p id="msg" aria-live="polite"></p>
@@ -583,7 +582,6 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     $('#study-current-line').textContent = `Studying: ${lineLabelOf(currentIndex)}`;
     $('#study-mode').onclick = () => switchLine(currentIndex, 'study');
     $('#both-sides').onclick = () => switchLine(currentIndex, 'self');
-    bindLineChooser($('#line-chooser'), (idx) => { if (idx !== currentIndex) switchLine(idx, mode); });
   }
   if ($('#hint')) $('#hint').onclick = () => {
     const expected = sol[ply];
