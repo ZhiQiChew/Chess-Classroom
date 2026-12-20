@@ -273,20 +273,22 @@ async function student() {
       const row = document.createElement('div');
       row.className = 'exercise-row';
       row.innerHTML = `<b>${esc(ex.title)}</b><span class="exercise-side-label">You play ${esc(ex.student_color || 'white')}</span>`;
-      const modes = selectedSection === 'opening' ? [['Study line', 'study']] : [['Study line', 'study'], ['Play both sides', 'self']];
-      if (selectedSection !== 'opening') modes.splice(1, 0, ['Play vs engine', 'engine']);
+      const free = FREE_SECTIONS.includes(selectedSection);
+      const modes = free ? [['Attempt', 'attempt']] : selectedSection === 'opening' ? [['Study line', 'study']] : [['Study line', 'study'], ['Play both sides', 'self']];
+      if (selectedSection !== 'opening' && !free) modes.splice(1, 0, ['Play vs engine', 'engine']);
       modes.forEach(([modeLabel, mode]) => {
         const b = document.createElement('button');
         b.textContent = modeLabel;
         b.onclick = () => {
-          if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
+          if (mode === 'attempt') attemptChoice(ex, studentName, session.user.id);
+          else if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
           else if (mode === 'study' && (selectedSection === 'opening' || (ex.solution || []).length || (varsByEx[ex.id] || []).length)) variationViewer(ex, varsByEx[ex.id] || [], studentName, session.user.id, 'study');
           else play(ex, studentName, mode, 4, session.user.id, varsByEx[ex.id] || []);
         };
         row.append(b);
       });
       const vars = varsByEx[ex.id] || [];
-      if (vars.length && selectedSection !== 'opening') {
+      if (vars.length && selectedSection !== 'opening' && !free) {
         const vb = document.createElement('button');
         vb.textContent = `Variations (${vars.length})`;
         vb.onclick = () => variationViewer(ex, vars, studentName, session.user.id);
@@ -532,6 +534,16 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
   go(0);
 }
 
+// Middlegame and Checkmate: free play, no study lines, no hints.
+const FREE_SECTIONS = ['middlegame', 'checkmate'];
+
+function attemptChoice(ex, name, userId) {
+  app.innerHTML = `<p><button id="back">← Back</button></p><h2>${esc(ex.title)}</h2><p>How do you want to attempt this?</p><p><button id="at-engine">Play vs engine</button> <button id="at-self">Play both sides</button></p>`;
+  $('#back').onclick = student;
+  $('#at-engine').onclick = () => engineSetup(ex, name, userId);
+  $('#at-self').onclick = () => play(ex, name, 'self', 4, userId, []);
+}
+
 function play(ex, name, mode, skill, userId, savedVariations = []) {
   const vsEngine = mode === 'engine';
   const selfPlay = mode === 'self';
@@ -544,7 +556,13 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   const lineLabelOf = (idx) => variationLabel(mainStudyMoves, savedVariations, idx);
   const attempt = crypto.randomUUID();
   // In Play both sides mode, the student controls both colours but still follows the saved study line.
-  const sol = vsEngine ? [] : ex.solution || [];
+  const free = FREE_SECTIONS.includes(ex.section);
+  const sol = vsEngine || free ? [] : ex.solution || [];
+  // Optional teacher limit on the student's own moves (engine replies do not count).
+  const limit = free && Number(ex.move_limit) > 0 ? Number(ex.move_limit) : null;
+  const used = () => history.filter((h) => !h.isAuto).length;
+  const atLimit = () => limit !== null && used() >= limit;
+  const limitText = `Move limit reached (${limit} moves). Use Take Back to undo your last move, or Retry to start over.`;
   let busy = false, ply = 0, autoTimer = null;
   // Keep each actual board move so Take Back can restore a complete turn.
   const history = [];
@@ -560,12 +578,13 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
           <p id="study-current-line" aria-live="polite"></p>
         </div>` : ''}
         <p id="msg" aria-live="polite"></p>
+        ${limit ? '<p id="move-count"></p>' : ''}
         <div class="var-controls"><button type="button" id="pl-start" title="Start">⏮</button><button type="button" id="pl-prev" title="Back">◀</button><button type="button" id="pl-next" title="Forward">▶</button><button type="button" id="pl-end" title="End">⏭</button></div>
         <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div><button id="return-current" hidden>Return to current position</button></section>
         <div class="student-game-actions">
           <button id="takeback" disabled>↶ Take Back</button>
           <button id="retry">Retry</button>
-          ${!vsEngine ? '<button id="hint" type="button">Hint</button>' : ''}
+          ${!vsEngine && !free ? '<button id="hint" type="button">Hint</button>' : ''}
         </div>
         <p id="hint-msg" class="hint-message" aria-live="polite"></p>
       </aside>
@@ -604,6 +623,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   };
   const updateButtons = () => {
     $('#takeback').disabled = busy || history.length < undoCount();
+    if (limit) $('#move-count').textContent = `Moves used: ${Math.min(used(), limit)} of ${limit}`;
   };
 
   // Save attempt history for Middlegame, Endgame and Checkmate exercises. Opening is intentionally excluded.
@@ -667,7 +687,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   const sync = (last) => {
     shown = null;
     $('#return-current').hidden = true;
-    const mine = (selfPlay || ch.turn() === me) && !ch.isGameOver() && !busy;
+    const mine = (selfPlay || ch.turn() === me) && !ch.isGameOver() && !busy && !atLimit();
     cg.set({
       fen: ch.fen(), turnColor: colorName(ch.turn()), check: ch.isCheck(),
       lastMove: last,
@@ -741,7 +761,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
       history.push({ move: { ...r, after: ch.fen() }, moveId: id, isAuto: true });
       ply = history.length;
       busy = false; sync([r.from, r.to]);
-      if (ch.isGameOver()) end(); else msg('Your move.');
+      if (ch.isGameOver()) end(); else msg(atLimit() ? limitText : 'Your move.');
     } catch (e) {
       busy = false; sync();
       msg('Engine move failed: ' + e.message);
@@ -798,6 +818,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
 
   async function onMove(from, to) {
     if (busy) return sync();
+    if (atLimit()) { msg(limitText); return sync(); }
     let promotion;
     if (ch.get(from)?.type === 'p' && (to[1] === '8' || to[1] === '1')) {
       busy = true; sync();
@@ -829,6 +850,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     }
     if (ch.isGameOver()) return end();
     if (vsEngine) return engineReply();
+    if (atLimit()) { msg(limitText); return; }
     if (selfPlay) {
       if (ok === true && ply >= sol.length) { msg('Study line complete — well done!'); void complete(); return; }
       msg(sol.length ? `Correct. Continue with ${ch.turn() === 'w' ? 'White' : 'Black'}.` : (ch.turn() === 'w' ? 'Your turn — White.' : 'Your turn — Black.'));
@@ -1317,7 +1339,21 @@ async function listExercises() {
       row.querySelector('.visibility-btn').onclick = () => manageExerciseVisibility(ex, row);
       if (section === 'opening') row.querySelector('.o').remove();
       else row.querySelector('.o').onclick = () => results(ex);
-      row.querySelector('.v').onclick = () => variationEditor(ex);
+      if (FREE_SECTIONS.includes(section)) {
+        row.querySelector('.v').remove();
+        row.querySelector('.o').insertAdjacentHTML('beforebegin', `<input type="number" class="move-limit" min="1" max="200" step="1" style="width:110px" placeholder="Max moves" title="Most moves a student may make (blank = no limit)" aria-label="Move limit for ${esc(ex.title)}" value="${ex.move_limit || ''}">`);
+        const limitInput = row.querySelector('.move-limit');
+        limitInput.onchange = async () => {
+          const raw = limitInput.value.trim();
+          const value = raw === '' ? null : Math.round(Number(raw));
+          if (value !== null && !(value >= 1 && value <= 200)) { alert('Enter a whole number from 1 to 200, or leave it blank for no limit.'); limitInput.value = ex.move_limit || ''; return; }
+          limitInput.disabled = true;
+          const { error } = await sb.from('exercises').update({ move_limit: value }).eq('id', ex.id);
+          limitInput.disabled = false;
+          if (error) { alert('Could not save the move limit: ' + error.message + ' (Has supabase-move-limit-migration.sql been run?)'); limitInput.value = ex.move_limit || ''; }
+          else { ex.move_limit = value; limitInput.value = value || ''; }
+        };
+      } else row.querySelector('.v').onclick = () => variationEditor(ex);
       row.querySelector('.d').onclick = async () => {
         if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }
       };
