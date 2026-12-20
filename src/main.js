@@ -919,9 +919,13 @@ async function teacher() {
       <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>
       <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
       <button id="preview-import" type="button">Preview positions</button> <button id="imp">Import</button> <span id="imsg"></span><div id="import-preview"></div>
+      <hr class="section-divider">
+      <h2>Add position manually</h2>
+      <p class="muted">Set up a chess position directly on the board without importing a PGN.</p>
+      <button id="manual-position" type="button">＋ Add position manually</button><div id="position-editor-host"></div>
     </section>
     <section class="teacher-tab-panel" id="teacher-tab-exercises">
-      <h2>Exercises</h2><button id="manual-position" type="button">＋ Add position manually</button><div id="position-editor-host"></div><div id="exs"></div><div id="res"></div>
+      <h2>Exercises</h2><div id="exs"></div><div id="res"></div>
     </section>`;
   app.querySelectorAll('[data-teacher-tab]').forEach(button => {
     button.onclick = () => {
