@@ -194,19 +194,19 @@ async function student() {
       const row = document.createElement('div');
       row.className = 'exercise-row';
       row.innerHTML = `<b>${esc(ex.title)}</b><span class="exercise-side-label">You play ${esc(ex.student_color || 'white')}</span>`;
-      const modes = [['Study line', 'study'], ['Play both sides', 'self']];
+      const modes = selectedSection === 'opening' ? [['Study line', 'study']] : [['Study line', 'study'], ['Play both sides', 'self']];
       if (selectedSection !== 'opening') modes.splice(1, 0, ['Play vs engine', 'engine']);
       modes.forEach(([modeLabel, mode]) => {
         const b = document.createElement('button');
         b.textContent = modeLabel;
         b.onclick = () => {
           if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
-          else play(ex, studentName, mode, 4, session.user.id);
+          else play(ex, studentName, mode, 4, session.user.id, varsByEx[ex.id] || []);
         };
         row.append(b);
       });
       const vars = varsByEx[ex.id] || [];
-      if (vars.length) {
+      if (vars.length && selectedSection !== 'opening') {
         const vb = document.createElement('button');
         vb.textContent = `Variations (${vars.length})`;
         vb.onclick = () => variationViewer(ex, vars, studentName, session.user.id);
@@ -447,10 +447,13 @@ function variationViewer(ex, vars, name, userId) {
   go(0);
 }
 
-function play(ex, name, mode, skill, userId) {
+function play(ex, name, mode, skill, userId, savedVariations = []) {
   const vsEngine = mode === 'engine';
   const selfPlay = mode === 'self';
   const ch = new Chess(ex.fen), me = ex.student_color === 'black' ? 'b' : 'w';
+  const openingStudy = (ex.section || 'opening') === 'opening' && !vsEngine;
+  const openingOptions = openingStudy ? [{ name: 'Main line', moves: ex.solution || [] },
+    ...savedVariations.map(v => ({ name: v.name, moves: v.moves }))] : [];
   const attempt = crypto.randomUUID();
   // In Play both sides mode, the student controls both colours but still follows the saved study line.
   const sol = vsEngine ? [] : ex.solution || [];
@@ -463,6 +466,11 @@ function play(ex, name, mode, skill, userId) {
     <div class="student-game-layout">
       <div class="board-wrap"><div id="board" class="board"></div><div id="promotion-picker" class="promotion-picker" hidden></div></div>
       <aside class="student-game-sidebar">
+        ${openingStudy ? `<div class="opening-study-options">
+          <button type="button" id="study-mode" ${!selfPlay ? 'disabled' : ''}>Study line</button>
+          <button type="button" id="both-sides" ${selfPlay ? 'disabled' : ''}>Play both sides</button>
+          <label>Variation <select id="study-variation">${openingOptions.map((v, i) => `<option value="${i}" ${i === (ex.studyVariationIndex || 0) ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
+        </div>` : ''}
         <p id="msg" aria-live="polite"></p>
         <div class="var-controls"><button type="button" id="pl-start" title="Start">⏮</button><button type="button" id="pl-prev" title="Back">◀</button><button type="button" id="pl-next" title="Forward">▶</button><button type="button" id="pl-end" title="End">⏭</button></div>
         <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div><button id="return-current" hidden>Return to current position</button></section>
@@ -475,6 +483,18 @@ function play(ex, name, mode, skill, userId) {
       </aside>
     </div>`;
   $('#back').onclick = student;
+  if (openingStudy) {
+    const switchLine = (index, nextMode) => {
+      const line = openingOptions[index];
+      if (!line) return;
+      if (autoTimer) clearTimeout(autoTimer);
+      play({ ...ex, solution: line.moves, studyVariationIndex: index }, name, nextMode, skill, userId, savedVariations);
+    };
+    const selected = () => Number($('#study-variation').value);
+    $('#study-mode').onclick = () => switchLine(selected(), 'study');
+    $('#both-sides').onclick = () => switchLine(selected(), 'self');
+    $('#study-variation').onchange = () => switchLine(selected(), mode);
+  }
   if ($('#hint')) $('#hint').onclick = () => {
     const expected = sol[ply];
     if (!expected) { $('#hint-msg').textContent = 'No further hint is available for this line.'; return; }
@@ -482,7 +502,7 @@ function play(ex, name, mode, skill, userId) {
   };
   $('#retry').onclick = () => {
     if (confirm(record ? 'Start a new attempt? Your previous attempt will be kept for your teacher.' : 'Start a new attempt? Opening attempts are not saved.')) {
-      play(ex, name, mode, skill, userId);
+      play(ex, name, mode, skill, userId, savedVariations);
     }
   };
 
