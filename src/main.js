@@ -565,7 +565,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
         <div class="student-game-actions">
           <button id="takeback" disabled>↶ Take Back</button>
           <button id="retry">Retry</button>
-          ${!vsEngine && !selfPlay ? '<button id="hint" type="button">Hint</button>' : ''}
+          ${!vsEngine ? '<button id="hint" type="button">Hint</button>' : ''}
         </div>
         <p id="hint-msg" class="hint-message" aria-live="polite"></p>
       </aside>
@@ -586,7 +586,9 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   if ($('#hint')) $('#hint').onclick = () => {
     const expected = sol[ply];
     if (!expected) { $('#hint-msg').textContent = 'No further hint is available for this line.'; return; }
-    $('#hint-msg').textContent = `Hint: the next move is ${expected}.`;
+    $('#hint-msg').textContent = selfPlay
+      ? `Hint: ${ch.turn() === 'w' ? 'White' : 'Black'} should play ${expected}.`
+      : `Hint: the next move is ${expected}.`;
   };
   $('#retry').onclick = () => {
     if (confirm(record ? 'Start a new attempt? Your previous attempt will be kept for your teacher.' : 'Start a new attempt? Opening attempts are not saved.')) {
