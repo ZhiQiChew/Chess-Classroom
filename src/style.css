@@ -606,3 +606,14 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .var-main { background: #f6f8f5; }
 .var-text .shared { opacity: .5; }
 .var-chip { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .85rem; }
+
+/* v50: study line chooser */
+.mode-toggle { display: flex; gap: 6px; margin-bottom: 10px; }
+.mode-toggle button { flex: 1; margin: 0; }
+.line-chooser-title { margin: 10px 0 6px; font-size: 1rem; }
+.line-chooser { max-height: 360px; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.line-group { margin: 10px 0 4px; }
+.line-group h4 { margin: 4px 0; font-size: .95rem; }
+.line-option { display: block; text-align: left; width: 100%; margin: 3px 0; padding: 8px 10px; border-radius: 10px; }
+.line-option .line-moves { display: block; margin-top: 2px; font-size: .85rem; font-weight: 400; opacity: .8; overflow-wrap: anywhere; }
+.line-option.active { background: var(--green-dark); border-color: var(--green-dark); color: #fff; }

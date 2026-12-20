@@ -64,6 +64,42 @@ function groupVariations(main, vars) {
   });
 }
 
+// Short text such as "4…Nxe4 5.d4 Nxd4 …" for a line, starting at move index `from`.
+function lineSnippet(fen, moves, from, max = 8) {
+  const parts = fen.split(' ');
+  let turn = parts[1] || 'w', num = Number(parts[5]) || 1;
+  from = Math.max(0, Math.min(from, moves.length - 1));
+  for (let k = 0; k < from; k++) { if (turn === 'b') num++; turn = turn === 'w' ? 'b' : 'w'; }
+  const end = Math.min(moves.length, from + max), out = [];
+  for (let k = from; k < end; k++) {
+    out.push(turn === 'w' ? `${num}.${moves[k]}` : k === from ? `${num}…${moves[k]}` : moves[k]);
+    if (turn === 'b') num++;
+    turn = turn === 'w' ? 'b' : 'w';
+  }
+  return out.join(' ') + (end < moves.length ? ' …' : '');
+}
+
+// "Variation 2 — Line 1" for the line at `idx` (0 = main line, n = vars[n - 1]).
+function variationLabel(main, vars, idx) {
+  if (!idx) return 'Main line';
+  for (const g of groupVariations(main, vars)) {
+    const ln = g.lines.find((l) => l.v === vars[idx - 1]);
+    if (ln) return `Variation ${g.number} — Line ${ln.number}`;
+  }
+  return 'Main line';
+}
+
+// Grouped, indented list of study lines with the same descriptions the teacher sees.
+function lineChooserHTML(fen, main, vars, currentIdx) {
+  const groups = groupVariations(main, vars);
+  const mainRow = `<button type="button" class="line-option ${currentIdx === 0 ? 'active' : ''}" data-idx="0"><b>Main line</b><span class="line-moves">${esc(lineSnippet(fen, main, 0))}</span></button>`;
+  return mainRow + groups.map((g) => `<section class="line-group"><h4>Variation ${g.number} <span class="muted">— leaves the main line at ${esc(moveLabel(fen, g.lines[0].v.moves, g.at))}</span></h4>${g.lines.map((ln) => {
+    const idx = vars.indexOf(ln.v) + 1, indent = Math.min(ln.depth, 3) * 16;
+    return `<button type="button" class="line-option ${idx === currentIdx ? 'active' : ''}" data-idx="${idx}" style="margin-left:${indent}px;width:calc(100% - ${indent}px)"><b>${ln.depth ? '↳ ' : ''}Line ${ln.number}</b><span class="line-moves">${esc(lineSnippet(fen, ln.v.moves, ln.shared))}</span></button>`;
+  }).join('')}</section>`).join('');
+}
+const bindLineChooser = (box, onPick) => box.querySelectorAll('.line-option').forEach((b) => { b.onclick = () => onPick(Number(b.dataset.idx)); });
+
 function numbered(fen, moves) {
   const parts = fen.split(' ');
   let turn = parts[1] || 'w', num = Number(parts[5]) || 1;
@@ -244,7 +280,6 @@ async function student() {
         b.textContent = modeLabel;
         b.onclick = () => {
           if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
-          else if (selectedSection === 'opening' && mode === 'study') openingMode(ex, varsByEx[ex.id] || [], studentName, session.user.id);
           else play(ex, studentName, mode, 4, session.user.id, varsByEx[ex.id] || []);
         };
         row.append(b);
@@ -449,39 +484,17 @@ function engineSetup(ex, name, userId) {
   app.querySelectorAll('.engine-level').forEach((b) => { b.onclick = () => play(ex, name, 'engine', Number(b.dataset.level), userId); });
 }
 
-function openingMode(ex, vars, name, userId) {
-  app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2><p>Choose how to practise the opening.</p><button id="one-side">Play one side</button> <button id="two-sides">Play two sides</button>`;
-  $('#back').onclick = student;
-  $('#one-side').onclick = () => variationViewer(ex, vars, name, userId, 'study');
-  $('#two-sides').onclick = () => variationViewer(ex, vars, name, userId, 'self');
-}
-
 function variationViewer(ex, vars, name, userId, mode = 'study') {
   const side = ex.student_color === 'black' ? 'black' : 'white';
-  const options = [];
-  if (ex.solution?.length) options.push({ name: 'Main line', moves: ex.solution });
-  vars.forEach((v) => options.push({ name: v.name, moves: v.moves || [] }));
-  // Group each branch by its first divergence from the main line. Full saved
-  // move lists include nested continuations, so every line remains selectable.
-  const groups = new Map();
   const main = ex.solution || [];
-  options.forEach((o, i) => {
-    if (!i) return;
-    let d = 0; while (d < o.moves.length && d < main.length && o.moves[d] === main[d]) d++;
-    const key = JSON.stringify(o.moves.slice(0, Math.min(d + 1, o.moves.length)));
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(i);
-  });
-  const lineLabels = { 0: 'Main line' };
-  [...groups.values()].forEach((indices, g) => indices.forEach((i, n) => { lineLabels[i] = `Variation ${g + 1} — Line ${n + 1}`; }));
+  const options = [{ name: 'Main line', moves: main }, ...vars.map((v) => ({ name: v.name, moves: v.moves || [] }))];
   let currentIdx = 0;
-  const groupedOptions = `<option value="0">Main line</option>` + [...groups.values()].map((indices, g) => `<optgroup label="Variation ${g + 1}">${indices.map((i, n) => `<option value="${i}">Line ${n + 1}</option>`).join('')}</optgroup>`).join('');
   let current = options[0], pos = 0, ch = new Chess(ex.fen);
   app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)} — variations</h2>
     <div class="student-game-layout">
       <div class="board-wrap"><div id="board" class="board"></div></div>
       <aside class="student-game-sidebar">
-        <label>Variation <select id="vsel">${groupedOptions}</select></label>
+        <div id="line-chooser" class="line-chooser"></div>
         <div class="var-controls"><button type="button" id="vstart" title="Start">⏮</button><button type="button" id="vprev" title="Back">◀</button><button type="button" id="vnext" title="Forward">▶</button><button type="button" id="vend" title="End">⏭</button></div>
         <div id="vmoves" class="var-moves"></div>
         <button type="button" id="vplay">Practise this line</button>
@@ -503,13 +516,18 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
     cg.set({ fen: ch.fen(), lastMove: last, check: ch.isCheck() });
     renderMoves();
   }
-  $('#back').onclick = () => (ex.section || 'opening') === 'opening' ? openingMode(ex, vars, name, userId) : student();
-  $('#vsel').onchange = (e) => { currentIdx = Number(e.target.value); current = options[currentIdx]; go(0); };
+  $('#back').onclick = student;
+  const renderChooser = () => {
+    const box = $('#line-chooser');
+    box.innerHTML = lineChooserHTML(ex.fen, main, vars, currentIdx);
+    bindLineChooser(box, (idx) => { currentIdx = idx; current = options[idx]; renderChooser(); go(0); });
+  };
+  renderChooser();
   $('#vstart').onclick = () => go(0);
   $('#vprev').onclick = () => go(pos - 1);
   $('#vnext').onclick = () => go(pos + 1);
   $('#vend').onclick = () => go(current.moves.length);
-  $('#vplay').onclick = () => play({ ...ex, title: `${ex.title} — ${lineLabels[currentIdx] || current.name}`, solution: current.moves }, name, mode, 4, userId, vars);
+  $('#vplay').onclick = () => play({ ...ex, solution: current.moves, studyMainMoves: main, studyVariationIndex: currentIdx }, name, mode, 4, userId, vars);
   go(0);
 }
 
@@ -522,28 +540,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   const mainStudyMoves = ex.studyMainMoves || ex.solution || [];
   const openingOptions = openingStudy ? [{ name: 'Main line', moves: mainStudyMoves },
     ...savedVariations.map(v => ({ name: v.name, moves: v.moves || [] }))] : [];
-  // Group lines by their closest earlier branch. PGN variations are stored as
-  // complete move lists, so shared prefixes recover the branch relationships.
-  const lineGroups = [];
-  if (openingStudy) {
-    const parents = openingOptions.map((v, i) => {
-      if (!i) return -1;
-      let parent = 0, best = -1;
-      for (let j = 0; j < i; j++) {
-        const a = v.moves, b = openingOptions[j].moves;
-        let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++;
-        if (n > best) { best = n; parent = j; }
-      }
-      return parent;
-    });
-    const rootOf = i => { while (parents[i] > 0) i = parents[i]; return i; };
-    for (let i = 1; i < openingOptions.length; i++) {
-      const root = rootOf(i);
-      let group = lineGroups.find(g => g.root === root);
-      if (!group) { group = { root, indices: [] }; lineGroups.push(group); }
-      group.indices.push(i);
-    }
-  }
+  const lineLabelOf = (idx) => variationLabel(mainStudyMoves, savedVariations, idx);
   const attempt = crypto.randomUUID();
   // In Play both sides mode, the student controls both colours but still follows the saved study line.
   const sol = vsEngine ? [] : ex.solution || [];
@@ -557,9 +554,10 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
       <div class="board-wrap"><div id="board" class="board"></div><div id="promotion-picker" class="promotion-picker" hidden></div></div>
       <aside class="student-game-sidebar">
         ${openingStudy ? `<div class="opening-study-options">
-          <button type="button" id="study-mode" ${!selfPlay ? 'disabled' : ''}>Study line</button>
-          <button type="button" id="both-sides" ${selfPlay ? 'disabled' : ''}>Play both sides</button>
-          <label>Variation <select id="study-variation"><option value="0" ${!(ex.studyVariationIndex || 0) ? 'selected' : ''}>Main line</option>${lineGroups.map((group, g) => `<optgroup label="Variation ${g + 1}">${group.indices.map((i, n) => `<option value="${i}" ${i === (ex.studyVariationIndex || 0) ? 'selected' : ''}>Line ${n + 1}</option>`).join('')}</optgroup>`).join('')}</select></label>
+          <div class="mode-toggle"><button type="button" id="study-mode" ${!selfPlay ? 'disabled' : ''}>Play one side</button>
+          <button type="button" id="both-sides" ${selfPlay ? 'disabled' : ''}>Play two sides</button></div>
+          <h3 class="line-chooser-title">Choose a line</h3>
+          <div id="line-chooser" class="line-chooser">${lineChooserHTML(ex.fen, mainStudyMoves, savedVariations, ex.studyVariationIndex || 0)}</div>
           <p id="study-current-line" aria-live="polite"></p>
         </div>` : ''}
         <p id="msg" aria-live="polite"></p>
@@ -582,12 +580,10 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
       play({ ...ex, solution: line.moves, studyMainMoves: mainStudyMoves, studyVariationIndex: index }, name, nextMode, skill, userId, savedVariations);
     };
     const currentIndex = ex.studyVariationIndex || 0;
-    const currentGroup = lineGroups.findIndex(g => g.indices.includes(currentIndex));
-    $('#study-current-line').textContent = currentIndex === 0 ? 'Studying: Main line' : currentGroup >= 0 ? `Studying: Variation ${currentGroup + 1} — Line ${lineGroups[currentGroup].indices.indexOf(currentIndex) + 1}` : 'Studying: Main line';
-    const selected = () => Number($('#study-variation').value);
-    $('#study-mode').onclick = () => switchLine(selected(), 'study');
-    $('#both-sides').onclick = () => switchLine(selected(), 'self');
-    $('#study-variation').onchange = () => switchLine(selected(), mode);
+    $('#study-current-line').textContent = `Studying: ${lineLabelOf(currentIndex)}`;
+    $('#study-mode').onclick = () => switchLine(currentIndex, 'study');
+    $('#both-sides').onclick = () => switchLine(currentIndex, 'self');
+    bindLineChooser($('#line-chooser'), (idx) => { if (idx !== currentIndex) switchLine(idx, mode); });
   }
   if ($('#hint')) $('#hint').onclick = () => {
     const expected = sol[ply];
