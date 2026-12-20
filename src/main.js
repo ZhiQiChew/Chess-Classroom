@@ -452,7 +452,8 @@ function play(ex, name, mode, skill, userId) {
   const selfPlay = mode === 'self';
   const ch = new Chess(ex.fen), me = ex.student_color === 'black' ? 'b' : 'w';
   const attempt = crypto.randomUUID();
-  const sol = (vsEngine || selfPlay) ? [] : ex.solution || [];
+  // In Play both sides mode, the student controls both colours but still follows the saved study line.
+  const sol = vsEngine ? [] : ex.solution || [];
   let busy = false, ply = 0, autoTimer = null;
   // Keep each actual board move so Take Back can restore a complete turn.
   const history = [];
@@ -718,7 +719,11 @@ function play(ex, name, mode, skill, userId) {
     }
     if (ch.isGameOver()) return end();
     if (vsEngine) return engineReply();
-    if (selfPlay) { msg(ch.turn() === 'w' ? 'Your turn — White.' : 'Your turn — Black.'); return; }
+    if (selfPlay) {
+      if (ok === true && ply >= sol.length) { msg('Study line complete — well done!'); void complete(); return; }
+      msg(sol.length ? `Correct. Continue with ${ch.turn() === 'w' ? 'White' : 'Black'}.` : (ch.turn() === 'w' ? 'Your turn — White.' : 'Your turn — Black.'));
+      return;
+    }
 
     if (ok === true && ply >= sol.length) { msg('Line complete — well done!'); void complete(); return; }
     if (ok === true) {
@@ -857,11 +862,17 @@ function openPositionEditor(existing = null) {
   const render = () => {
     const squares = orientation === 'white' ? [...Array(64).keys()] : [...Array(64).keys()].reverse();
     $('#setup-board').innerHTML = squares.map(i => {const r=Math.floor(i/8),f=i%8,p=board[i],sym=p?SETUP_PIECES.find(x=>x[0]===p.color&&x[1]===p.role)[2]:'';return `<button type="button" class="setup-square ${(r+f)%2?'dark':'light'}" data-square="${i}" aria-label="${'abcdefgh'[f]}${8-r}">${sym}</button>`;}).join('');
-    $('#setup-board').querySelectorAll('[data-square]').forEach(b=>b.onclick=()=>{const i=Number(b.dataset.square);board[i]=selected.role==='empty'?null:{...selected};render();});
+    $('#setup-board').querySelectorAll('[data-square]').forEach(b=>b.onclick=()=>{
+      const i=Number(b.dataset.square), current=board[i];
+      if(selected.role==='empty') board[i]=null;
+      else if(current && current.color===selected.color && current.role===selected.role) board[i]=null;
+      else board[i]={...selected};
+      render();
+    });
     $('#setup-board').querySelectorAll('.setup-square').forEach(b=>b.title=`${'abcdefgh'[Number(b.dataset.square)%8]}${8-Math.floor(Number(b.dataset.square)/8)}`);
   };
-  const pieces = SETUP_PIECES.map(p=>`<button type="button" class="setup-piece" data-color="${p[0]}" data-role="${p[1]}" title="${p[0]} ${p[1]}">${p[2]}</button>`).join('');
-  host.innerHTML = `<section class="position-editor"><div class="position-editor-head"><h3>${existing?'Edit starting position':'Set up a new position'}</h3><button type="button" id="close-position-editor">Close</button></div><div class="position-editor-layout"><div><div id="setup-board" class="setup-board"></div><div class="setup-board-tools"><button type="button" id="setup-clear">Clear board</button><button type="button" id="setup-start">Starting position</button><button type="button" id="setup-flip">Flip board</button></div></div><div class="setup-controls"><label>Choose a piece</label><div id="setup-piece-palette" class="setup-piece-palette">${pieces}<button type="button" class="setup-piece" data-role="empty" title="Erase square">⌫</button></div><label>Section <select id="setup-section">${SECTIONS.map(([key,name])=>`<option value="${key}">${name}</option>`).join('')}</select></label><label>Subsection <select id="setup-subsection"><option value="">General (no subsection)</option></select></label><label>Position title <input id="setup-title" maxlength="120" value="${esc(existing?.title || '')}" placeholder="e.g. Back-rank checkmate"></label><label>Side to move <select id="setup-turn"><option value="w">White</option><option value="b">Black</option></select></label><label>Student plays <select id="setup-student"><option value="white">White</option><option value="black">Black</option></select></label><label>Board orientation <select id="setup-orientation"><option value="white">White at bottom</option><option value="black">Black at bottom</option></select></label><p class="muted">Select a piece, then click a square to place it. Select the erase tool to remove a piece.</p><button type="button" id="save-position">${existing?'Save position changes':'Add exercise'}</button><span id="setup-message" class="muted"></span></div></div></section>`;
+  const pieceRow = color => SETUP_PIECES.filter(p=>p[0]===color).map(p=>`<button type="button" class="setup-piece" data-color="${p[0]}" data-role="${p[1]}" title="${p[0]} ${p[1]}">${p[2]}</button>`).join('');
+  host.innerHTML = `<section class="position-editor"><div class="position-editor-head"><h3>${existing?'Edit starting position':'Set up a new position'}</h3><button type="button" id="close-position-editor">Close</button></div><div class="position-editor-layout"><div><div id="setup-board" class="setup-board"></div><div class="setup-board-tools"><button type="button" id="setup-clear">Clear board</button><button type="button" id="setup-start">Starting position</button><button type="button" id="setup-flip">Flip board</button></div></div><div class="setup-controls"><label>Choose a piece</label><div id="setup-piece-palette" class="setup-piece-palette"><div class="setup-piece-row" aria-label="White pieces">${pieceRow('white')}</div><div class="setup-piece-row" aria-label="Black pieces">${pieceRow('black')}</div><div class="setup-piece-row setup-trash-row"><button type="button" class="setup-piece setup-trash" data-role="empty" title="Remove piece from square" aria-label="Remove piece">🗑</button></div></div><label>Section <select id="setup-section">${SECTIONS.map(([key,name])=>`<option value="${key}">${name}</option>`).join('')}</select></label><label>Subsection <select id="setup-subsection"><option value="">General (no subsection)</option></select></label><label>Position title <input id="setup-title" maxlength="120" value="${esc(existing?.title || '')}" placeholder="e.g. Back-rank checkmate"></label><label>Side to move <select id="setup-turn"><option value="w">White</option><option value="b">Black</option></select></label><label>Student plays <select id="setup-student"><option value="white">White</option><option value="black">Black</option></select></label><label>Board orientation <select id="setup-orientation"><option value="white">White at bottom</option><option value="black">Black at bottom</option></select></label><p class="muted">Select a white or black piece, then click a square to place it. Click the same piece on its square to remove it, or use the trash button.</p><button type="button" id="save-position">${existing?'Save position changes':'Add exercise'}</button><span id="setup-message" class="muted"></span></div></div></section>`;
   $('#setup-student').value=existing?.student_color || 'white'; $('#setup-orientation').value=orientation;
   $('#setup-section').value=existing?.section || 'middlegame';
   const fillSetupSubs=()=>{const sec=$('#setup-section').value,sub=$('#setup-subsection');sub.innerHTML='<option value="">General (no subsection)</option>'+teacherSubsections.filter(x=>x.section===sec).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');};
@@ -870,7 +881,7 @@ function openPositionEditor(existing = null) {
   if(existing){const turn=existing.fen.split(' ')[1]||'w';$('#setup-turn').value=turn;}
   host.scrollIntoView({behavior:'smooth',block:'start'}); render();
   host.querySelectorAll('.setup-piece').forEach(b=>b.onclick=()=>{selected=b.dataset.role==='empty'?{role:'empty'}:{color:b.dataset.color,role:b.dataset.role};host.querySelectorAll('.setup-piece').forEach(x=>x.classList.toggle('selected',x===b));});
-  $('#setup-piece-palette .setup-piece')?.classList.add('selected');
+  $('#setup-piece-palette .setup-piece[data-color="white"][data-role="queen"]')?.classList.add('selected');
   $('#setup-clear').onclick=()=>{board=Array(64).fill(null);render();};
   $('#setup-start').onclick=()=>{const start=new Chess();const ranks=start.fen().split(' ')[0].split('/');board=Array(64).fill(null);ranks.forEach((rank,r)=>{let f=0;for(const ch of rank){if(/\d/.test(ch))f+=Number(ch);else{const map={K:['white','king'],Q:['white','queen'],R:['white','rook'],B:['white','bishop'],N:['white','knight'],P:['white','pawn'],k:['black','king'],q:['black','queen'],r:['black','rook'],b:['black','bishop'],n:['black','knight'],p:['black','pawn']};board[r*8+f]={color:map[ch][0],role:map[ch][1]};f++;}}});$('#setup-turn').value='w';render();};
   $('#setup-flip').onclick=()=>{orientation=orientation==='white'?'black':'white';$('#setup-orientation').value=orientation;render();};

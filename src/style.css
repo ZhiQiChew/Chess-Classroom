@@ -592,3 +592,10 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .setup-piece { min-width:38px; min-height:38px; padding:3px; font-size:25px; background:#f6f7f6; color:#222; border:1px solid var(--line); }
 .setup-piece.selected { outline:2px solid var(--green-dark); background:#e6f1e8; }
 @media(max-width:760px){.position-editor-layout{grid-template-columns:1fr}.position-editor{padding:10px}.setup-board{max-width:520px;margin:auto}}
+
+/* v45: separated manual-position piece palette rows and trash control */
+.setup-piece-palette { display:grid; gap:7px; }
+.setup-piece-row { display:flex; flex-wrap:nowrap; gap:6px; }
+.setup-piece-row .setup-piece { flex:1 1 0; min-width:0; }
+.setup-trash-row { justify-content:flex-start; }
+.setup-piece.setup-trash { min-width:42px; width:42px; font-size:20px; }
