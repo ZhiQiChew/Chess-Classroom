@@ -280,7 +280,7 @@ async function student() {
         b.textContent = modeLabel;
         b.onclick = () => {
           if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
-          else if (selectedSection === 'opening' && mode === 'study') variationViewer(ex, varsByEx[ex.id] || [], studentName, session.user.id, 'study');
+          else if (mode === 'study' && (selectedSection === 'opening' || (ex.solution || []).length || (varsByEx[ex.id] || []).length)) variationViewer(ex, varsByEx[ex.id] || [], studentName, session.user.id, 'study');
           else play(ex, studentName, mode, 4, session.user.id, varsByEx[ex.id] || []);
         };
         row.append(b);
@@ -959,7 +959,9 @@ const SETUP_PIECES = [
   ['black','king','♚'],['black','queen','♛'],['black','rook','♜'],['black','bishop','♝'],['black','knight','♞'],['black','pawn','♟']
 ];
 function openPositionEditor(existing = null) {
-  const host = $('#position-editor-host'); if (!host) return;
+  const addHost = $('#position-editor-host'), editHost = $('#edit-position-host');
+  const host = existing ? editHost : addHost; if (!host) return;
+  if (addHost) addHost.innerHTML = ''; if (editHost) editHost.innerHTML = '';
   let board = Array(64).fill(null);
   if (existing) {
     const ranks = existing.fen.split(' ')[0].split('/');
@@ -1005,7 +1007,7 @@ function openPositionEditor(existing = null) {
     const button=$('#save-position');button.disabled=true;message.textContent='Saving…';
     const result=existing?await sb.from('exercises').update(payload).eq('id',existing.id):await sb.from('exercises').insert(payload);
     button.disabled=false;if(result.error){message.textContent=`Could not save: ${result.error.message}`;return;}
-    host.innerHTML='';if($('#imsg'))$('#imsg').textContent=existing?'Position updated.':'Position added.';listExercises();
+    host.innerHTML=existing?'<p class="muted" role="status">Position updated.</p>':'';if($('#imsg'))$('#imsg').textContent=existing?'Position updated.':'Position added.';listExercises();
   };
 }
 
@@ -1046,7 +1048,7 @@ async function teacher() {
       <button id="manual-position" type="button">＋ Add position manually</button><div id="position-editor-host"></div>
     </section>
     <section class="teacher-tab-panel" id="teacher-tab-exercises">
-      <h2>Exercises</h2><div id="exs"></div><div id="res"></div>
+      <h2>Exercises</h2><div id="edit-position-host"></div><div id="exs"></div><div id="res"></div>
     </section>`;
   app.querySelectorAll('[data-teacher-tab]').forEach(button => {
     button.onclick = () => {
