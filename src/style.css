@@ -283,7 +283,9 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 /* Class management and exercise visibility controls */
 .class-create { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 14px; }
 .class-create input { flex:1 1 220px; min-width:0; }
-.class-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin-bottom:16px; }
+.class-list { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-bottom:16px; }
+@media (max-width:900px) { .class-list { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:560px) { .class-list { grid-template-columns:minmax(0,1fr); } }
 .class-card { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px; border:1px solid var(--line); border-radius:12px; background:#fff; }
 .class-actions { display:flex; gap:6px; }
 .student-account-row { flex-wrap:wrap; }
