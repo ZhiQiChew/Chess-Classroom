@@ -557,3 +557,8 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .profile-page section { margin: 1.2rem 0; padding: 1rem; border: 1px solid #8885; border-radius: 12px; }
 .progress-line { display: flex; align-items: center; gap: .8rem; margin: .4rem 0 1rem; }
 .progress-line progress { width: min(60%, 320px); height: 1rem; accent-color: #398557; }
+
+/* Separate progress card for each study section. */
+.section-progress { border: 1px solid #8885; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
+.section-progress h3 { margin: 0 0 .5rem; }
+.section-progress .progress-line:last-child { margin-bottom: 0; }

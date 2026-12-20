@@ -141,7 +141,7 @@ async function profile() {
   };
   box.innerHTML = `<h3>Overall</h3>${progress(ex.data)}${[['opening','Opening'],['middlegame','Middlegame'],['endgame','Endgame'],['checkmate','Checkmate']].map(([key,label]) => {
     const items = ex.data.filter(x => (x.section || 'opening') === key);
-    return `<h3>${label}</h3>${progress(items)}${groupBySubsection(items, sub.data, key).filter(g => g.items.length).map(g => `<h4>${esc(g.sub?.name || 'General')}</h4>${progress(g.items)}<ul>${g.items.map(x => `<li>${completed.has(x.id) ? '✓' : '○'} ${esc(x.title)}</li>`).join('')}</ul>`).join('')}`;
+    return `<article class="section-progress"><h3>${label}</h3>${progress(items)}${groupBySubsection(items, sub.data, key).filter(g => g.items.length).map(g => `<h4>${esc(g.sub?.name || 'General')}</h4>${progress(g.items)}<ul>${g.items.map(x => `<li>${completed.has(x.id) ? '✓' : '○'} ${esc(x.title)}</li>`).join('')}</ul>`).join('')}</article>`;
   }).join('')}`;
 }
 
