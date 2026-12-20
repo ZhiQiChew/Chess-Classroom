@@ -599,3 +599,10 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .setup-piece-row .setup-piece { flex:1 1 0; min-width:0; }
 .setup-trash-row { justify-content:flex-start; }
 .setup-piece.setup-trash { min-width:42px; width:42px; font-size:20px; }
+
+/* v49: variation tree for teachers */
+.var-group { margin: 16px 0; }
+.var-group h4 { margin: 6px 0; }
+.var-main { background: #f6f8f5; }
+.var-text .shared { opacity: .5; }
+.var-chip { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .85rem; }
