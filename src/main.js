@@ -452,8 +452,32 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   const selfPlay = mode === 'self';
   const ch = new Chess(ex.fen), me = ex.student_color === 'black' ? 'b' : 'w';
   const openingStudy = (ex.section || 'opening') === 'opening' && !vsEngine;
-  const openingOptions = openingStudy ? [{ name: 'Main line', moves: ex.solution || [] },
-    ...savedVariations.map(v => ({ name: v.name, moves: v.moves }))] : [];
+  // Keep the original main line when switching between study lines.
+  const mainStudyMoves = ex.studyMainMoves || ex.solution || [];
+  const openingOptions = openingStudy ? [{ name: 'Main line', moves: mainStudyMoves },
+    ...savedVariations.map(v => ({ name: v.name, moves: v.moves || [] }))] : [];
+  // Group lines by their closest earlier branch. PGN variations are stored as
+  // complete move lists, so shared prefixes recover the branch relationships.
+  const lineGroups = [];
+  if (openingStudy) {
+    const parents = openingOptions.map((v, i) => {
+      if (!i) return -1;
+      let parent = 0, best = -1;
+      for (let j = 0; j < i; j++) {
+        const a = v.moves, b = openingOptions[j].moves;
+        let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++;
+        if (n > best) { best = n; parent = j; }
+      }
+      return parent;
+    });
+    const rootOf = i => { while (parents[i] > 0) i = parents[i]; return i; };
+    for (let i = 1; i < openingOptions.length; i++) {
+      const root = rootOf(i);
+      let group = lineGroups.find(g => g.root === root);
+      if (!group) { group = { root, indices: [] }; lineGroups.push(group); }
+      group.indices.push(i);
+    }
+  }
   const attempt = crypto.randomUUID();
   // In Play both sides mode, the student controls both colours but still follows the saved study line.
   const sol = vsEngine ? [] : ex.solution || [];
@@ -469,7 +493,8 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
         ${openingStudy ? `<div class="opening-study-options">
           <button type="button" id="study-mode" ${!selfPlay ? 'disabled' : ''}>Study line</button>
           <button type="button" id="both-sides" ${selfPlay ? 'disabled' : ''}>Play both sides</button>
-          <label>Variation <select id="study-variation">${openingOptions.map((v, i) => `<option value="${i}" ${i === (ex.studyVariationIndex || 0) ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
+          <label>Variation <select id="study-variation"><option value="0" ${!(ex.studyVariationIndex || 0) ? 'selected' : ''}>Main line</option>${lineGroups.map((group, g) => `<optgroup label="Variation ${g + 1}">${group.indices.map((i, n) => `<option value="${i}" ${i === (ex.studyVariationIndex || 0) ? 'selected' : ''}>Line ${n + 1}</option>`).join('')}</optgroup>`).join('')}</select></label>
+          <p id="study-current-line" aria-live="polite"></p>
         </div>` : ''}
         <p id="msg" aria-live="polite"></p>
         <div class="var-controls"><button type="button" id="pl-start" title="Start">⏮</button><button type="button" id="pl-prev" title="Back">◀</button><button type="button" id="pl-next" title="Forward">▶</button><button type="button" id="pl-end" title="End">⏭</button></div>
@@ -488,8 +513,11 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
       const line = openingOptions[index];
       if (!line) return;
       if (autoTimer) clearTimeout(autoTimer);
-      play({ ...ex, solution: line.moves, studyVariationIndex: index }, name, nextMode, skill, userId, savedVariations);
+      play({ ...ex, solution: line.moves, studyMainMoves: mainStudyMoves, studyVariationIndex: index }, name, nextMode, skill, userId, savedVariations);
     };
+    const currentIndex = ex.studyVariationIndex || 0;
+    const currentGroup = lineGroups.findIndex(g => g.indices.includes(currentIndex));
+    $('#study-current-line').textContent = currentIndex === 0 ? 'Studying: Main line' : currentGroup >= 0 ? `Studying: Variation ${currentGroup + 1} — Line ${lineGroups[currentGroup].indices.indexOf(currentIndex) + 1}` : 'Studying: Main line';
     const selected = () => Number($('#study-variation').value);
     $('#study-mode').onclick = () => switchLine(selected(), 'study');
     $('#both-sides').onclick = () => switchLine(selected(), 'self');
