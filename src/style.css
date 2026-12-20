@@ -552,3 +552,8 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .import-position-preview { margin: 1rem 0; padding: 1rem; border: 1px solid #8886; border-radius: 8px; }
 .import-position-preview .board { margin: .5rem 0; }
 .import-position-preview label { display: inline-block; margin: .4rem .4rem .4rem 0; }
+
+.profile-page { max-width: 850px; margin: 1.5rem auto; }
+.profile-page section { margin: 1.2rem 0; padding: 1rem; border: 1px solid #8885; border-radius: 12px; }
+.progress-line { display: flex; align-items: center; gap: .8rem; margin: .4rem 0 1rem; }
+.progress-line progress { width: min(60%, 320px); height: 1rem; accent-color: #398557; }

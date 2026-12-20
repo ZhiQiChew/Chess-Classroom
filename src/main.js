@@ -38,6 +38,7 @@ function renderRoute() {
   if (route === '/student-login') studentLogin();
   else if (route === '/student-register' || route.startsWith('/student-register/')) studentRegister(route.split('/')[2] || '');
   else if (route === '/teacher-login') teacherLogin();
+  else if (route === '/profile') profile();
   else if (route === '/student') student();
   else if (route === '/teacher') teacher();
   else landing();
@@ -89,6 +90,61 @@ function bestMove(fen, level) {
   });
 }
 
+// Recovery links are processed by Supabase Auth before the password form is shown.
+let recoveryMode = false;
+sb.auth.onAuthStateChange((event) => {
+  if (event === 'PASSWORD_RECOVERY') {
+    recoveryMode = true;
+    setTimeout(() => passwordRecovery(), 0);
+  }
+});
+function passwordRecovery() {
+  app.innerHTML = `<main class="auth-card"><h1>Set new password</h1><form id="reset-form"><label>New password <input id="new-password" type="password" minlength="8" required autocomplete="new-password"></label><label>Confirm password <input id="confirm-password" type="password" minlength="8" required autocomplete="new-password"></label><button>Save password</button><p id="reset-message" role="status"></p></form></main>`;
+  $('#reset-form').onsubmit = async (e) => {
+    e.preventDefault(); const password = $('#new-password').value;
+    if (password !== $('#confirm-password').value) { $('#reset-message').textContent = 'Passwords do not match.'; return; }
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) { $('#reset-message').textContent = error.message; return; }
+    recoveryMode = false; await sb.auth.signOut(); location.hash = '/'; landing();
+  };
+}
+async function profile() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { location.hash = '/'; return; }
+  const { data: account, error } = await sb.from('user_roles').select('username,role,approved').eq('user_id', session.user.id).maybeSingle();
+  if (error || !account) { app.textContent = 'Could not load profile.'; return; }
+  const back = account.role === 'teacher' ? '/teacher' : '/student';
+  app.innerHTML = `<main class="profile-page"><button id="profile-back">← Back</button><h1>My profile</h1>
+    <section><h2>Account details</h2><p>Username: <strong>${esc(account.username)}</strong></p><p>Email: ${esc(session.user.email || '')}</p><p>Role: ${esc(account.role)}</p>
+    <button id="password-email">Change password via email</button><p id="profile-message" role="status"></p></section>
+    ${account.role === 'student' ? '<section><h2>My progress</h2><div id="profile-progress">Loading…</div></section>' : ''}</main>`;
+  $('#profile-back').onclick = () => { location.hash = back; };
+  $('#password-email').onclick = async () => {
+    const b = $('#password-email'); b.disabled = true;
+    const { error } = await sb.auth.resetPasswordForEmail(session.user.email, { redirectTo: location.origin + location.pathname });
+    $('#profile-message').textContent = error ? error.message : 'Check your email for a password reset link.';
+    b.disabled = false;
+  };
+  if (account.role !== 'student') return;
+  const [ex, sub, done] = await Promise.all([
+    sb.from('exercises').select('id,title,section,subsection_id').order('created_at'),
+    sb.from('subsections').select('id,name,section').order('created_at'),
+    sb.from('exercise_completions').select('exercise_id').eq('user_id', session.user.id)
+  ]);
+  const box = $('#profile-progress');
+  if (!box) return;
+  if (ex.error || sub.error || done.error) { box.textContent = 'Could not load progress. Check the v38 migration.'; return; }
+  const completed = new Set(done.data.map(x => x.exercise_id));
+  const progress = (items) => {
+    const n = items.filter(x => completed.has(x.id)).length;
+    return `<div class="progress-line"><progress value="${n}" max="${items.length || 1}"></progress><span>${n} / ${items.length} completed</span></div>`;
+  };
+  box.innerHTML = `<h3>Overall</h3>${progress(ex.data)}${[['opening','Opening'],['middlegame','Middlegame'],['endgame','Endgame'],['checkmate','Checkmate']].map(([key,label]) => {
+    const items = ex.data.filter(x => (x.section || 'opening') === key);
+    return `<h3>${label}</h3>${progress(items)}${groupBySubsection(items, sub.data, key).filter(g => g.items.length).map(g => `<h4>${esc(g.sub?.name || 'General')}</h4>${progress(g.items)}<ul>${g.items.map(x => `<li>${completed.has(x.id) ? '✓' : '○'} ${esc(x.title)}</li>`).join('')}</ul>`).join('')}`;
+  }).join('')}`;
+}
+
 /* ---------------- Student ---------------- */
 async function student() {
   const { data: { session } } = await sb.auth.getSession();
@@ -106,8 +162,9 @@ async function student() {
     return;
   }
   app.innerHTML = `<h1>Chess practice</h1>
-    <p>Signed in as <strong>${esc(studentName)}</strong> <span class="muted">(${esc(email)})</span> <button id="student-out">Sign out</button></p>
+    <p>Signed in as <strong>${esc(studentName)}</strong> <span class="muted">(${esc(email)})</span> <button id="profile-link">My profile</button> <button id="student-out">Sign out</button></p>
     <div id="list">Loading…</div>`;
+  $('#profile-link').onclick = () => { location.hash = '/profile'; };
   $('#student-out').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; };
   const { data, error } = await sb.from('exercises').select('*').order('created_at');
   const list = $('#list');
@@ -555,9 +612,14 @@ function play(ex, name, mode, skill, userId) {
 
   $('#takeback').onclick = () => { void undoTurn(); };
 
-  const end = () => msg(ch.isCheckmate()
-    ? (ch.turn() === me ? 'Checkmate — you lost.' : 'Checkmate — you win!')
-    : 'Game over — draw.');
+  async function complete() {
+    const { error } = await sb.from('exercise_completions').upsert({ user_id: userId, exercise_id: ex.id }, { onConflict: 'user_id,exercise_id', ignoreDuplicates: true });
+    if (error) msg('Completed, but progress could not be saved: ' + error.message);
+  }
+  const end = () => {
+    msg(ch.isCheckmate() ? (ch.turn() === me ? 'Checkmate — you lost.' : 'Checkmate — you win!') : 'Game over — draw.');
+    if (!selfPlay && vsEngine && ch.isCheckmate() && ch.turn() !== me) void complete();
+  };
 
   async function engineReply() {
     busy = true; sync(); msg('Engine is thinking…');
@@ -615,7 +677,7 @@ function play(ex, name, mode, skill, userId) {
         history.push({ move: { ...r, after: ch.fen() }, moveId: autoId, isAuto: true });
         ply = history.length;
         busy = false; sync([r.from, r.to]);
-        if (ply >= sol.length) msg('Line complete — well done!');
+        if (ply >= sol.length) { msg('Line complete — well done!'); void complete(); }
         else msg('Your turn.');
       } catch {
         busy = false; sync(); msg('Could not play the next study move.');
@@ -658,7 +720,7 @@ function play(ex, name, mode, skill, userId) {
     if (vsEngine) return engineReply();
     if (selfPlay) { msg(ch.turn() === 'w' ? 'Your turn — White.' : 'Your turn — Black.'); return; }
 
-    if (ok === true && ply >= sol.length) return msg('Line complete — well done!');
+    if (ok === true && ply >= sol.length) { msg('Line complete — well done!'); void complete(); return; }
     if (ok === true) {
       msg('Correct!');
       playStudyReply();
@@ -787,7 +849,7 @@ async function teacher() {
     $('#teacher-switch').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
     return;
   }
-  app.innerHTML = `<header class="teacher-header"><h1>Teacher</h1><button id="out">Sign out</button></header>
+  app.innerHTML = `<header class="teacher-header"><h1>Teacher</h1><div><button id="profile-link">My profile</button> <button id="out">Sign out</button></div></header>
     <nav class="teacher-tabs" aria-label="Teacher dashboard tabs">
       <button type="button" class="teacher-tab active" data-teacher-tab="people">Class &amp; Students</button>
       <button type="button" class="teacher-tab" data-teacher-tab="import">Import PGN</button>
@@ -816,6 +878,7 @@ async function teacher() {
       app.querySelectorAll('.teacher-tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === `teacher-tab-${target}`));
     };
   });
+  $('#profile-link').onclick = () => { location.hash = '/profile'; };
   $('#out').onclick = async () => { await sb.auth.signOut(); location.hash = '/teacher-login'; };
   $('#create-registration-link').onclick = async () => {
     const button = $('#create-registration-link'); button.disabled = true; button.textContent = 'Generating…';
