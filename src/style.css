@@ -305,7 +305,7 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .teacher-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .teacher-header h1 { margin:0; }
 .teacher-header button { margin:0; }
-.teacher-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:18px 0 16px; padding:5px; border:1px solid var(--line); border-radius:13px; background:#f5f8f5; }
+.teacher-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:18px 0 16px; padding:5px; border:1px solid var(--line); border-radius:13px; background:#f5f8f5; }
 .teacher-tab { min-width:0; margin:0; padding:10px 12px; background:transparent; color:var(--ink); border:1px solid transparent; box-shadow:none; }
 .teacher-tab.active { background:#fff; color:var(--green-dark); border-color:var(--line); box-shadow:0 1px 3px rgba(20,50,30,.08); }
 .teacher-tab-panel { display:none; min-width:0; }
@@ -564,3 +564,31 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .section-progress { border: 1px solid #8885; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
 .section-progress h3 { margin: 0 0 .5rem; }
 .section-progress .progress-line:last-child { margin-bottom: 0; }
+
+/* v41: separate teacher dashboard tabs and clickable class rosters */
+.class-card-clickable { cursor:pointer; transition:border-color .15s, box-shadow .15s; }
+.class-card-clickable:hover, .class-card-clickable:focus-visible { border-color:var(--green); box-shadow:0 2px 8px rgba(20,50,30,.08); outline:none; }
+.class-card-clickable > div:first-child { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.class-open-hint { color:var(--green-dark); font-size:.82rem; }
+#class-detail { margin-top:16px; }
+.class-detail-heading { display:flex; align-items:baseline; gap:12px; margin-bottom:10px; }
+.class-detail-heading h3 { margin:0; }
+.class-student-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:8px; }
+.class-student-item { display:flex; flex-direction:column; gap:3px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; min-width:0; }
+.class-student-item .muted { overflow-wrap:anywhere; font-size:.82rem; }
+@media (max-width:560px) { .teacher-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* v42: interactive manual chess-position setup */
+.position-editor { margin:18px 0; padding:16px; border:1px solid var(--line); border-radius:16px; background:#fff; }
+.position-editor-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.position-editor-head h3 { margin:0 0 12px; }
+.position-editor-layout { display:grid; grid-template-columns:minmax(260px, min(62vw, 520px)) minmax(220px,1fr); gap:20px; align-items:start; }
+.setup-board { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); width:100%; aspect-ratio:1; overflow:hidden; border-radius:8px; border:1px solid #555; }
+.setup-square { display:grid; place-items:center; min-width:0; min-height:0; padding:0; margin:0; border:0; border-radius:0; box-shadow:none; font-size:clamp(20px,4.5vw,42px); line-height:1; color:#111; }
+.setup-square.light { background:#f0d9b5; }.setup-square.dark { background:#b58863; }
+.setup-square:hover { filter:brightness(1.08); }
+.setup-board-tools,.setup-piece-palette { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.setup-controls { display:grid; gap:10px; min-width:0; }.setup-controls label { display:grid; gap:5px; }
+.setup-piece { min-width:38px; min-height:38px; padding:3px; font-size:25px; background:#f6f7f6; color:#222; border:1px solid var(--line); }
+.setup-piece.selected { outline:2px solid var(--green-dark); background:#e6f1e8; }
+@media(max-width:760px){.position-editor-layout{grid-template-columns:1fr}.position-editor{padding:10px}.setup-board{max-width:520px;margin:auto}}

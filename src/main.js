@@ -839,6 +839,55 @@ function fillImportSubsections() {
     .map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
   if ([...select.options].some((o) => o.value === previous)) select.value = previous;
 }
+const SETUP_PIECES = [
+  ['white','king','♔'],['white','queen','♕'],['white','rook','♖'],['white','bishop','♗'],['white','knight','♘'],['white','pawn','♙'],
+  ['black','king','♚'],['black','queen','♛'],['black','rook','♜'],['black','bishop','♝'],['black','knight','♞'],['black','pawn','♟']
+];
+function openPositionEditor(existing = null) {
+  const host = $('#position-editor-host'); if (!host) return;
+  let board = Array(64).fill(null);
+  if (existing) {
+    const ranks = existing.fen.split(' ')[0].split('/');
+    ranks.forEach((rank, r) => { let f=0; for (const ch of rank) { if (/\d/.test(ch)) f += Number(ch); else { const found=SETUP_PIECES.find(x => x[2] === ({K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'}[ch])); if (found) board[r*8+f] = {color:found[0],role:found[1]}; f++; } } });
+  }
+  let selected = {color:'white',role:'queen'}, orientation = existing?.board_orientation || 'white';
+  const fenOf = () => {
+    const ranks=[]; for(let r=0;r<8;r++){let empty=0,line='';for(let f=0;f<8;f++){const p=board[r*8+f];if(!p){empty++;continue;}if(empty){line+=empty;empty=0;}line+=({white:{king:'K',queen:'Q',rook:'R',bishop:'B',knight:'N',pawn:'P'},black:{king:'k',queen:'q',rook:'r',bishop:'b',knight:'n',pawn:'p'}})[p.color][p.role];}if(empty)line+=empty;ranks.push(line);}return `${ranks.join('/')} ${$('#setup-turn').value} - - 0 1`;
+  };
+  const render = () => {
+    const squares = orientation === 'white' ? [...Array(64).keys()] : [...Array(64).keys()].reverse();
+    $('#setup-board').innerHTML = squares.map(i => {const r=Math.floor(i/8),f=i%8,p=board[i],sym=p?SETUP_PIECES.find(x=>x[0]===p.color&&x[1]===p.role)[2]:'';return `<button type="button" class="setup-square ${(r+f)%2?'dark':'light'}" data-square="${i}" aria-label="${'abcdefgh'[f]}${8-r}">${sym}</button>`;}).join('');
+    $('#setup-board').querySelectorAll('[data-square]').forEach(b=>b.onclick=()=>{const i=Number(b.dataset.square);board[i]=selected.role==='empty'?null:{...selected};render();});
+    $('#setup-board').querySelectorAll('.setup-square').forEach(b=>b.title=`${'abcdefgh'[Number(b.dataset.square)%8]}${8-Math.floor(Number(b.dataset.square)/8)}`);
+  };
+  const pieces = SETUP_PIECES.map(p=>`<button type="button" class="setup-piece" data-color="${p[0]}" data-role="${p[1]}" title="${p[0]} ${p[1]}">${p[2]}</button>`).join('');
+  host.innerHTML = `<section class="position-editor"><div class="position-editor-head"><h3>${existing?'Edit starting position':'Set up a new position'}</h3><button type="button" id="close-position-editor">Close</button></div><div class="position-editor-layout"><div><div id="setup-board" class="setup-board"></div><div class="setup-board-tools"><button type="button" id="setup-clear">Clear board</button><button type="button" id="setup-start">Starting position</button><button type="button" id="setup-flip">Flip board</button></div></div><div class="setup-controls"><label>Choose a piece</label><div id="setup-piece-palette" class="setup-piece-palette">${pieces}<button type="button" class="setup-piece" data-role="empty" title="Erase square">⌫</button></div><label>Section <select id="setup-section">${SECTIONS.map(([key,name])=>`<option value="${key}">${name}</option>`).join('')}</select></label><label>Subsection <select id="setup-subsection"><option value="">General (no subsection)</option></select></label><label>Position title <input id="setup-title" maxlength="120" value="${esc(existing?.title || '')}" placeholder="e.g. Back-rank checkmate"></label><label>Side to move <select id="setup-turn"><option value="w">White</option><option value="b">Black</option></select></label><label>Student plays <select id="setup-student"><option value="white">White</option><option value="black">Black</option></select></label><label>Board orientation <select id="setup-orientation"><option value="white">White at bottom</option><option value="black">Black at bottom</option></select></label><p class="muted">Select a piece, then click a square to place it. Select the erase tool to remove a piece.</p><button type="button" id="save-position">${existing?'Save position changes':'Add exercise'}</button><span id="setup-message" class="muted"></span></div></div></section>`;
+  $('#setup-student').value=existing?.student_color || 'white'; $('#setup-orientation').value=orientation;
+  $('#setup-section').value=existing?.section || 'middlegame';
+  const fillSetupSubs=()=>{const sec=$('#setup-section').value,sub=$('#setup-subsection');sub.innerHTML='<option value="">General (no subsection)</option>'+teacherSubsections.filter(x=>x.section===sec).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');};
+  fillSetupSubs(); if(existing?.subsection_id) $('#setup-subsection').value=existing.subsection_id;
+  $('#setup-section').onchange=fillSetupSubs;
+  if(existing){const turn=existing.fen.split(' ')[1]||'w';$('#setup-turn').value=turn;}
+  host.scrollIntoView({behavior:'smooth',block:'start'}); render();
+  host.querySelectorAll('.setup-piece').forEach(b=>b.onclick=()=>{selected=b.dataset.role==='empty'?{role:'empty'}:{color:b.dataset.color,role:b.dataset.role};host.querySelectorAll('.setup-piece').forEach(x=>x.classList.toggle('selected',x===b));});
+  $('#setup-piece-palette .setup-piece')?.classList.add('selected');
+  $('#setup-clear').onclick=()=>{board=Array(64).fill(null);render();};
+  $('#setup-start').onclick=()=>{const start=new Chess();const ranks=start.fen().split(' ')[0].split('/');board=Array(64).fill(null);ranks.forEach((rank,r)=>{let f=0;for(const ch of rank){if(/\d/.test(ch))f+=Number(ch);else{const map={K:['white','king'],Q:['white','queen'],R:['white','rook'],B:['white','bishop'],N:['white','knight'],P:['white','pawn'],k:['black','king'],q:['black','queen'],r:['black','rook'],b:['black','bishop'],n:['black','knight'],p:['black','pawn']};board[r*8+f]={color:map[ch][0],role:map[ch][1]};f++;}}});$('#setup-turn').value='w';render();};
+  $('#setup-flip').onclick=()=>{orientation=orientation==='white'?'black':'white';$('#setup-orientation').value=orientation;render();};
+  $('#setup-orientation').onchange=()=>{orientation=$('#setup-orientation').value;render();};
+  $('#close-position-editor').onclick=()=>{host.innerHTML='';};
+  $('#save-position').onclick=async()=>{
+    const message=$('#setup-message'),title=$('#setup-title').value.trim(); if(!title){message.textContent='Enter a position title.';return;}
+    const fen=fenOf();try{new Chess(fen);}catch(e){message.textContent=`Invalid chess position: ${e.message}`;return;}
+    const section=$('#setup-section').value;const subsection=$('#setup-subsection').value || null;
+    const payload={title,fen,student_color:$('#setup-student').value,board_orientation:orientation,section,subsection_id:subsection};
+    const button=$('#save-position');button.disabled=true;message.textContent='Saving…';
+    const result=existing?await sb.from('exercises').update(payload).eq('id',existing.id):await sb.from('exercises').insert(payload);
+    button.disabled=false;if(result.error){message.textContent=`Could not save: ${result.error.message}`;return;}
+    host.innerHTML='';if($('#imsg'))$('#imsg').textContent=existing?'Position updated.':'Position added.';listExercises();
+  };
+}
+
 async function teacher() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return teacherLogin();
@@ -851,13 +900,16 @@ async function teacher() {
   }
   app.innerHTML = `<header class="teacher-header"><h1>Teacher</h1><div><button id="profile-link">My profile</button> <button id="out">Sign out</button></div></header>
     <nav class="teacher-tabs" aria-label="Teacher dashboard tabs">
-      <button type="button" class="teacher-tab active" data-teacher-tab="people">Class &amp; Students</button>
+      <button type="button" class="teacher-tab active" data-teacher-tab="classes">Class Management</button>
+      <button type="button" class="teacher-tab" data-teacher-tab="students">Student Accounts</button>
       <button type="button" class="teacher-tab" data-teacher-tab="import">Import PGN</button>
       <button type="button" class="teacher-tab" data-teacher-tab="exercises">Exercises</button>
     </nav>
-    <section class="teacher-tab-panel active" id="teacher-tab-people">
-      <h2>Student registration link</h2><div id="teacher-registration-link"><button id="create-registration-link" type="button">Generate my student registration link</button><p class="muted">Students who register through this link will automatically belong to your account.</p></div>
+    <section class="teacher-tab-panel active" id="teacher-tab-classes">
       <h2>Class management</h2><div id="class-manager">Loading…</div>
+    </section>
+    <section class="teacher-tab-panel" id="teacher-tab-students">
+      <h2>Student registration link</h2><div id="teacher-registration-link"><button id="create-registration-link" type="button">Generate my student registration link</button><p class="muted">Students who register through this link will automatically belong to your account.</p></div>
       <h2>Student accounts</h2><div id="students">Loading…</div>
     </section>
     <section class="teacher-tab-panel" id="teacher-tab-import">
@@ -869,7 +921,7 @@ async function teacher() {
       <button id="preview-import" type="button">Preview positions</button> <button id="imp">Import</button> <span id="imsg"></span><div id="import-preview"></div>
     </section>
     <section class="teacher-tab-panel" id="teacher-tab-exercises">
-      <h2>Exercises</h2><div id="exs"></div><div id="res"></div>
+      <h2>Exercises</h2><button id="manual-position" type="button">＋ Add position manually</button><div id="position-editor-host"></div><div id="exs"></div><div id="res"></div>
     </section>`;
   app.querySelectorAll('[data-teacher-tab]').forEach(button => {
     button.onclick = () => {
@@ -890,6 +942,7 @@ async function teacher() {
     $('#copy-registration-link').onclick = async () => { try { await navigator.clipboard.writeText(link); $('#copy-registration-link').textContent = 'Copied'; } catch { $('#teacher-registration-url').select(); document.execCommand('copy'); $('#copy-registration-link').textContent = 'Copied'; } };
   };
   $('#exercise-section').onchange = fillImportSubsections;
+  $('#manual-position').onclick = () => openPositionEditor();
   listClasses();
   listStudents();
   let previewChapters = null, previewSource = '';
@@ -968,18 +1021,29 @@ async function listClasses() {
   if (roleError) { box.textContent = roleError.message; return; }
   const roleById = Object.fromEntries((roles || []).map(r => [r.user_id, r]));
   box.innerHTML = `<div class="class-create"><input id="class-name" maxlength="60" placeholder="New class name"><button id="create-class">Create class</button></div>
-    <div class="class-list">${(classes || []).map(c => `<div class="class-card" data-class="${c.id}"><div><b>${esc(c.name)}</b> <span class="muted">${(students || []).filter(st => roleById[st.user_id]?.class_id === c.id).length} students</span></div><div class="class-actions"><button data-rename="${c.id}">Rename</button><button data-delete="${c.id}">Delete</button></div></div>`).join('') || '<p class="muted">No classes created yet.</p>'}</div>`;
+    <div class="class-list">${(classes || []).map(c => `<div class="class-card class-card-clickable" data-class="${c.id}" role="button" tabindex="0" aria-label="View students in ${esc(c.name)}"><div><b>${esc(c.name)}</b> <span class="muted">${(students || []).filter(st => roleById[st.user_id]?.class_id === c.id).length} students</span><span class="class-open-hint">View students →</span></div><div class="class-actions"><button data-rename="${c.id}">Rename</button><button data-delete="${c.id}">Delete</button></div></div>`).join('') || '<p class="muted">No classes created yet.</p>'}</div><div id="class-detail" aria-live="polite"></div>`;
+  const showClass = (classId) => {
+    const c = classes.find(x => x.id === classId); if (!c) return;
+    const members = (students || []).filter(st => roleById[st.user_id]?.class_id === c.id);
+    const detail = $('#class-detail');
+    detail.innerHTML = `<div class="class-detail-heading"><h3>${esc(c.name)}</h3><span class="muted">${members.length} students</span></div>${members.length ? `<div class="class-student-list">${members.map(st => `<div class="class-student-item"><b>${esc(roleById[st.user_id]?.username || st.full_name || st.email)}</b><span class="muted">${esc(st.email || '')}</span></div>`).join('')}</div>` : '<p class="muted">No students are assigned to this class yet. Assign students from the Student Accounts tab.</p>'}`;
+    detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+  box.querySelectorAll('[data-class]').forEach(card => {
+    card.onclick = (event) => { if (event.target.closest('button')) return; showClass(card.dataset.class); };
+    card.onkeydown = (event) => { if ((event.key === 'Enter' || event.key === ' ') && !event.target.closest('button')) { event.preventDefault(); showClass(card.dataset.class); } };
+  });
   $('#create-class').onclick = async () => {
     const name = $('#class-name').value.trim(); if (!name) return $('#class-name').focus();
     const { error } = await sb.from('chess_classes').insert({ name });
     if (error) alert('Could not create class: ' + error.message); else listClasses();
   };
-  box.querySelectorAll('[data-rename]').forEach(b => b.onclick = async () => {
+  box.querySelectorAll('[data-rename]').forEach(b => b.onclick = async (event) => { event.stopPropagation();
     const c = classes.find(x => x.id === b.dataset.rename); const name = prompt('Rename class', c.name)?.trim();
     if (!name) return; const { error } = await sb.from('chess_classes').update({ name }).eq('id', c.id);
     if (error) alert(error.message); else listClasses();
   });
-  box.querySelectorAll('[data-delete]').forEach(b => b.onclick = async () => {
+  box.querySelectorAll('[data-delete]').forEach(b => b.onclick = async (event) => { event.stopPropagation();
     const c = classes.find(x => x.id === b.dataset.delete);
     if (!confirm(`Delete class "${c.name}"? Students will become unassigned. Exercise visibility rules for this class will also be removed.`)) return;
     const { error: visibilityError } = await sb.from('exercise_visibility').delete().eq('target_type', 'class').eq('target_id', c.id);
@@ -1091,7 +1155,7 @@ async function listExercises() {
     items.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row teacher-row';
-      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><select class="exercise-orientation-select" aria-label="Board orientation"><option value="white">Board: White</option><option value="black">Board: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="visibility-btn">Visibility</button><button class="d">Delete</button>`;
+      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><select class="exercise-orientation-select" aria-label="Board orientation"><option value="white">Board: White</option><option value="black">Board: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="edit-position">Edit position</button><button class="visibility-btn">Visibility</button><button class="d">Delete</button>`;
       const placeSelect = row.querySelector('.exercise-section-select');
       const sideSelect = row.querySelector('.exercise-side-select');
       sideSelect.value = ex.student_color || 'white';
@@ -1121,6 +1185,7 @@ async function listExercises() {
         if (error) { alert('Could not move the exercise: ' + error.message); placeSelect.value = current; placeSelect.disabled = false; }
         else listExercises();
       };
+      row.querySelector('.edit-position').onclick = () => openPositionEditor(ex);
       row.querySelector('.visibility-btn').onclick = () => manageExerciseVisibility(ex, row);
       if (section === 'opening') row.querySelector('.o').remove();
       else row.querySelector('.o').onclick = () => results(ex);
