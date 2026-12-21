@@ -1402,14 +1402,6 @@ async function listExercises() {
       const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'bulk-check'; check.setAttribute('aria-label', 'Select ' + ex.title); row.prepend(check);
       check.onchange = () => { if (check.checked) selected.add(ex.id); else selected.delete(ex.id); sync(); };
       if (ex.description) row.querySelector('b').insertAdjacentHTML('afterend', `<span class="muted">${esc(ex.description)}</span>`);
-      const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = 'Export PGN';
-      exportButton.onclick = async () => {
-        exportButton.disabled = true;
-        try { await exportPositionsPGN([ex], ex.title); }
-        catch(e) { alert('Could not export PGN: ' + e.message); }
-        finally { exportButton.disabled = false; }
-      };
-      row.append(exportButton);
       const placeSelect = row.querySelector('.exercise-section-select');
       const sideSelect = row.querySelector('.exercise-side-select');
       sideSelect.value = ex.student_color || 'white';
@@ -1462,6 +1454,14 @@ async function listExercises() {
       row.querySelector('.d').onclick = async () => {
         if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }
       };
+      // Keep selection in its own narrow column and group the exercise controls.
+      const content = document.createElement('div'); content.className = 'teacher-exercise-content';
+      const heading = document.createElement('div'); heading.className = 'teacher-exercise-heading';
+      const title = row.querySelector('b'); heading.append(title);
+      const description = row.querySelector('.muted'); if (description) heading.append(description);
+      const controls = document.createElement('div'); controls.className = 'teacher-exercise-controls';
+      while (row.children.length > 1) controls.append(row.children[1]);
+      content.append(heading, controls); row.append(content);
       grid.append(row);
     });
   });

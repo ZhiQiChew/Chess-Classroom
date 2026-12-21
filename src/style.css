@@ -617,3 +617,24 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .line-option { display: block; text-align: left; width: 100%; margin: 3px 0; padding: 8px 10px; border-radius: 10px; }
 .line-option .line-moves { display: block; margin-top: 2px; font-size: .85rem; font-weight: 400; opacity: .8; overflow-wrap: anywhere; }
 .line-option.active { background: var(--green-dark); border-color: var(--green-dark); color: #fff; }
+
+/* Teacher exercise cards: a narrow selection rail and a flexible content column. */
+.teacher-row.exercise-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 14px;
+}
+.teacher-row .bulk-check { margin: 5px 0 0; justify-self: center; }
+.teacher-exercise-content { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.teacher-exercise-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+.teacher-row .teacher-exercise-heading b { flex: 0 1 auto; min-width: 0; }
+.teacher-exercise-heading .muted { overflow-wrap: anywhere; }
+.teacher-exercise-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.teacher-exercise-controls select, .teacher-exercise-controls button, .teacher-exercise-controls input { margin: 0; }
+@media (max-width: 600px) {
+  .teacher-row.exercise-row { grid-template-columns: 22px minmax(0, 1fr); gap: 6px; padding: 10px; }
+  .teacher-exercise-controls { gap: 6px; }
+  .teacher-exercise-controls select { max-width: 100%; }
+}
