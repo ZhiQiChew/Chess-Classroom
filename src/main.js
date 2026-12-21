@@ -622,13 +622,16 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   };
 
   const msg = (t) => ($('#msg').textContent = t);
+  // Undo through the most recent move by the assigned colour, including any
+  // replies (engine, study or self-play), so that colour is to move again.
   const undoCount = () => {
-    if (vsEngine) return 2;
-    if (selfPlay) return 1;
-    return history.length && history[history.length - 1].isAuto ? 2 : 1;
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].move.color === me) return history.length - i;
+    }
+    return 0;
   };
   const updateButtons = () => {
-    $('#takeback').disabled = busy || history.length < undoCount();
+    $('#takeback').disabled = busy || undoCount() === 0;
     if (limit) $('#move-count').textContent = `Moves used: ${Math.min(used(), limit)} of ${limit}`;
   };
 
@@ -727,8 +730,10 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   };
 
   async function undoTurn(messageAfterUndo = null) {
-    const count = undoCount();
-    if (busy || history.length < count) return;
+    // Automatic rejection of an incorrect opening move must undo that move
+    // even when the student is practising both colours.
+    const count = messageAfterUndo ? 1 : undoCount();
+    if (busy || count === 0 || history.length < count) return;
     if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
 
     // In engine mode, remove the engine reply and the player's preceding move.
@@ -1000,9 +1005,18 @@ function exercisePGN(ex, variations) {
 }
 async function exportPositionsPGN(exercises, filename) {
   if (!exercises.length) throw new Error('No positions to export.');
-  const {data, error} = await sb.from('variations').select('*').in('exercise_id', exercises.map(ex => ex.id));
-  if (error) throw error;
-  const pgn = exercises.map(ex => exercisePGN(ex, (data || []).filter(v => v.exercise_id === ex.id))).join('\n\n');
+  // Fetch only the teacher-authored source tables at export time. Never use
+  // attempt history, the review board, or student moves to construct a PGN.
+  const ids = exercises.map(ex => ex.id);
+  const [source, branches] = await Promise.all([
+    sb.from('exercises').select('id,title,description,fen,solution').in('id', ids),
+    sb.from('variations').select('exercise_id,name,moves').in('exercise_id', ids).order('created_at')
+  ]);
+  if (source.error) throw source.error;
+  if (branches.error) throw branches.error;
+  const byId = new Map((source.data || []).map(ex => [ex.id, ex]));
+  if (ids.some(id => !byId.has(id))) throw new Error('A selected position could not be loaded.');
+  const pgn = ids.map(id => exercisePGN(byId.get(id), (branches.data || []).filter(v => v.exercise_id === id))).join('\n\n');
   const url = URL.createObjectURL(new Blob([pgn + '\n'], {type:'application/x-chess-pgn'}));
   const a = document.createElement('a'); a.href = url; a.download = `${filename.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1535,7 +1549,12 @@ async function results(ex) {
     if (!confirm(question)) return;
     const { data: gone, error } = await sb.from('moves').delete().eq('exercise_id', ex.id).eq(column, value).select('attempt_id');
     if (error || !gone?.length) return alert('Could not delete: ' + (error?.message || 'nothing was removed. Has supabase-delete-attempts-migration.sql been run?'));
-    for (let i = rows.length - 1; i >= 0; i--) if (rows[i][column] === value) rows.splice(i, 1);
+    // Reload the actual stored rows, including count-only undo events. This
+    // also avoids showing stale attempts after a deletion or page reload.
+    const { data: remaining, error: reloadError } = await sb.from('moves').select('*').eq('exercise_id', ex.id).order('created_at').order('id');
+    if (reloadError) { alert('Deletion completed, but refresh failed: ' + reloadError.message); return; }
+    rows.splice(0, rows.length, ...(remaining || []));
+    if (rows.some(r => r[column] === value)) alert('Some matching attempts remain in the database. Check the teacher delete permissions.');
     cursor = null;
     view.set({ fen: ex.fen });
     draw(); follow();
