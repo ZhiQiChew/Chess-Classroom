@@ -368,7 +368,7 @@ async function myAttempts(ex, userId) {
     box.querySelectorAll('[data-move-index]').forEach((b) => b.classList.toggle('selected-move', Number(b.dataset.moveIndex) === cursor));
   };
   const render = () => {
-    picker.innerHTML = attempts.map((a, i) => `<button type="button" class="my-attempt-choice ${i === selected ? 'active' : ''}" data-attempt-index="${i}"><b>Attempt ${attempts.length - i}</b><small>${new Date(a.rows[0].created_at).toLocaleString()}</small><span>${a.moves.length} move(s) · ${a.undos.length} takeback(s)</span></button>`).join('');
+    picker.innerHTML = attempts.map((a, i) => `<button type="button" class="my-attempt-choice ${i === selected ? 'active' : ''}" data-attempt-index="${i}"><b>Attempt ${attempts.length - i}</b><small>${new Date(a.rows[0].created_at).toLocaleString()}</small><span>${Math.ceil(a.moves.length / 2)} move(s) · ${a.undos.length} takeback(s)</span></button>`).join('');
     const a = selectedAttempt();
     const eventRows = a.moves.map((row) => {
       const i = a.moves.indexOf(row);
@@ -1628,7 +1628,7 @@ async function variationEditor(ex) {
         </details>
       </div>
     </div>
-    <h3>Saved variations</h3><div id="ve-list">Loading…</div>`;
+    <h3>Saved variations</h3><p class="muted">These are saved exercise lines, not student attempts.</p><div id="ve-list">Loading…</div>`;
   $('#res').scrollIntoView({ behavior: 'smooth', block: 'start' });
   const msg = (t) => ($('#ve-msg').textContent = t);
   const cg = Chessground($('#vb'), {
@@ -1735,7 +1735,19 @@ async function variationEditor(ex) {
     if (main.length) {
       const mainRow = document.createElement('div');
       mainRow.className = 'var-item var-main';
-      mainRow.innerHTML = `<b>Main line</b><span class="var-text">${lineText(main, 0)}</span>`;
+      mainRow.innerHTML = `<b>Main line</b><span class="var-text">${lineText(main, 0)}</span><button type="button" class="clear-main-line">Clear main line</button>`;
+      mainRow.querySelector('.clear-main-line').onclick = async () => {
+        if (!confirm('Clear the saved main line? The starting position and saved variations will be kept. This cannot be undone.')) return;
+        const button = mainRow.querySelector('.clear-main-line');
+        button.disabled = true;
+        const { data: updated, error: updateError } = await sb.from('exercises').update({ solution: [] }).eq('id', ex.id).select('id,solution');
+        if (updateError || !updated?.length) {
+          button.disabled = false;
+          return msg('Could not clear main line: ' + (updateError?.message || 'No row updated. Check teacher permissions.'));
+        }
+        ex.solution = updated[0].solution || [];
+        resetEditing(); msg('Main line cleared. Starting position and variations kept.'); loadList();
+      };
       box.append(mainRow);
     }
     groups.forEach((g) => {
