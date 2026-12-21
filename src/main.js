@@ -316,6 +316,12 @@ async function student() {
   renderSection();
 }
 
+// Older attempts used one undo event per removed ply. Hide those moves too.
+function retainedAttemptMoves(rows) {
+  const removed = new Set(rows.filter(r => r.action === 'undo' && r.target_move_key).map(r => r.target_move_key));
+  return rows.filter(r => r.action !== 'undo' && !removed.has(r.move_key));
+}
+
 async function myAttempts(ex, userId) {
   app.innerHTML = `<p><button id="back">Back</button></p><h2>My attempts: ${esc(ex.title)}</h2>
     <p class="muted">Choose an attempt on the right. Select any move to review its position on the board.</p>
@@ -347,7 +353,7 @@ async function myAttempts(ex, userId) {
   const attempts = [...grouped.entries()].map(([id, rows]) => ({
     id,
     rows: rows.sort((a, b) => new Date(a.created_at) - new Date(b.created_at)),
-    moves: rows.filter((r) => r.action !== 'undo'),
+    moves: retainedAttemptMoves(rows),
     undos: rows.filter((r) => r.action === 'undo')
   })).reverse();
   if (!attempts.length) { picker.textContent = 'No saved attempts yet.'; box.textContent = 'Complete an exercise to save your first attempt.'; return; }
@@ -364,14 +370,7 @@ async function myAttempts(ex, userId) {
   const render = () => {
     picker.innerHTML = attempts.map((a, i) => `<button type="button" class="my-attempt-choice ${i === selected ? 'active' : ''}" data-attempt-index="${i}"><b>Attempt ${attempts.length - i}</b><small>${new Date(a.rows[0].created_at).toLocaleString()}</small><span>${a.moves.length} move(s) · ${a.undos.length} takeback(s)</span></button>`).join('');
     const a = selectedAttempt();
-    const eventRows = a.rows.map((row) => {
-      if (row.action === 'undo') {
-        const target = a.moves.find((m) => m.move_key && m.move_key === row.target_move_key);
-        const ply = Number.isInteger(Number(target?.ply)) ? Number(target.ply) : Math.max(0, Number(row.ply) - 1);
-        const moveNo = Math.floor(ply / 2) + 1;
-        const side = ply % 2 === 0 ? 'White' : 'Black';
-        return `<div class="my-undo-event"><b>↶ Move taken back</b><span>${side} move ${moveNo}${target?.san ? `: <strong>${esc(target.san)}</strong>` : ''} was removed from the board.</span></div>`;
-      }
+    const eventRows = a.moves.map((row) => {
       const i = a.moves.indexOf(row);
       const ply = Number.isInteger(Number(row.ply)) ? Number(row.ply) : i;
       const moveNo = Math.floor(ply / 2) + 1;
@@ -565,10 +564,10 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   // In Play both sides mode, the student controls both colours but still follows the saved study line.
   const free = FREE_SECTIONS.includes(ex.section);
   const sol = vsEngine || free ? [] : ex.solution || [];
-  // Optional teacher limit on the student's own moves (engine replies do not count).
+  // A full move consists of one White and one Black ply, including engine replies.
   const limit = free && Number(ex.move_limit) > 0 ? Number(ex.move_limit) : null;
-  const used = () => history.filter((h) => !h.isAuto).length;
-  const atLimit = () => limit !== null && used() >= limit;
+  const used = () => Math.ceil(history.length / 2);
+  const atLimit = () => limit !== null && Math.floor(history.length / 2) >= limit;
   const limitText = `Move limit reached (${limit} moves). Use Take Back to undo your last move, or Retry to start over.`;
   let busy = false, ply = 0, autoTimer = null;
   // Keep each actual board move so Take Back can restore a complete turn.
@@ -636,8 +635,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   // Save attempt history for Middlegame, Endgame and Checkmate exercises. Opening is intentionally excluded.
   const record = ['middlegame', 'endgame', 'checkmate'].includes(ex.section);
 
-  // Move rows are immutable. Undo is recorded as a separate event that points
-  // to the move being reversed, preserving the complete attempt history.
+  // Store the current line only. A take-back marker records one use, not the removed moves.
   async function logMove(p, san, fen, correct, isAuto = false) {
     const moveKey = crypto.randomUUID();
     if (!record) return moveKey;
@@ -654,15 +652,15 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     return moveKey;
   }
 
-  async function recordUndo(entry) {
+  async function recordUndo(entries) {
     if (!record) return;
-    const { error } = await sb.from('moves').insert({
-      attempt_id: attempt, exercise_id: ex.id, user_id: userId, student: name,
-      ply: history.length, san: 'UNDO', fen_after: ch.fen(),
-      correct: null, engine: false, action: 'undo',
-      target_move_key: entry.moveId
+    const keys = entries.map(e => e.moveId).filter(Boolean);
+    const { error } = await sb.rpc('chess_takeback', {
+      p_exercise: ex.id, p_attempt: attempt, p_keys: keys,
+      p_fen: ch.fen(), p_ply: history.length, p_student: name
     });
-    if (error) msg('Board updated, but the take-back event could not be saved: ' + error.message);
+    if (error) msg('Could not save take-back: ' + error.message);
+    return !error;
   }
 
   const cg = Chessground($('#board'), {
@@ -743,7 +741,16 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     }
     ply = history.length;
     sync();
-    for (const entry of removed) await recordUndo(entry);
+    busy = true; sync();
+    const saved = await recordUndo(removed);
+    busy = false;
+    if (saved === false) {
+      // The database transaction failed; restore the local board as well.
+      for (const entry of removed.slice().reverse()) {
+        ch.move(entry.move.san); history.push(entry);
+      }
+      ply = history.length; sync(); msg('Take-back could not be saved. Please try again.'); return;
+    }
     msg(messageAfterUndo || (selfPlay ? 'Last move taken back. Continue with the side to move.' : 'Your turn has been restored. Make your move again.'));
     sync();
   }
@@ -1505,7 +1512,7 @@ async function results(ex) {
   const picker = $('#watch-student');
   // Show the chosen student's latest position on the board.
   let cursor = null; // { id: attempt id, i: move index, -1 = start }
-  const movesOf = (id) => rows.filter((r) => r.attempt_id === id && r.action !== 'undo');
+  const movesOf = (id) => retainedAttemptMoves(rows.filter(r => r.attempt_id === id));
   const latestId = () => rows.filter((r) => !watchedStudent || r.student === watchedStudent).at(-1)?.attempt_id;
   const showMove = (id, i) => {
     const moves = movesOf(id);
@@ -1551,7 +1558,7 @@ async function results(ex) {
     rows.filter((r) => !watchedStudent || r.student === watchedStudent).forEach((r) => (g[r.attempt_id] ||= []).push(r));
     $('#att').innerHTML = Object.values(g).reverse().map((a) => {
       a.sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
-      const moves = a.filter((m) => m.action !== 'undo');
+      const moves = retainedAttemptMoves(a);
       const undos = a.filter((m) => m.action === 'undo');
       const moveRows = [];
       for (let i = 0; i < moves.length; i += 2) {
@@ -1559,14 +1566,7 @@ async function results(ex) {
         const button = (m) => m ? `<button class="mv ${m.engine ? 'eng' : m.correct === false ? 'bad' : m.correct ? 'good' : ''}" data-id="${esc(m.attempt_id)}" data-i="${moves.indexOf(m)}">${esc(m.san)}</button>` : '<span></span>';
         moveRows.push(`<div class="teacher-move-row"><b>${number}.</b>${button(moves[i])}${button(moves[i + 1])}</div>`);
       }
-      const undoDetails = undos.map((u) => {
-        const target = moves.find((m) => m.move_key && m.move_key === u.target_move_key);
-        if (!target) return '<div class="undo-event">↶ A move was taken back (move details unavailable).</div>';
-        const ply = Number.isInteger(Number(target.ply)) ? Number(target.ply) : 0;
-        const moveNo = Math.floor(ply / 2) + 1;
-        const side = ply % 2 === 0 ? 'White' : 'Black';
-        return `<div class="undo-event">↶ Move removed: ${side} move ${moveNo} — <b>${esc(target.san)}</b></div>`;
-      }).join('');
+      const undoDetails = `<div class="undo-event">↶ Take backs used: ${undos.length}</div>`;
       return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small> <button type="button" class="del-att" data-id="${esc(a[0].attempt_id)}">Delete attempt</button><div class="teacher-move-list">${moveRows.join('')}</div>${undoDetails}</div>`;
     }).join('') || (watchedStudent ? 'No attempts from this student on this exercise yet.' : 'No attempts yet.');
     document.querySelectorAll('.del-att').forEach((b) => (b.onclick = () => remove('attempt_id', b.dataset.id, 'Delete this attempt? This cannot be undone.')));
@@ -1577,7 +1577,14 @@ async function results(ex) {
   rows.push(...(data || [])); draw(); follow();
   if (chan) sb.removeChannel(chan);
   chan = sb.channel('moves-' + ex.id)
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'moves', filter: `exercise_id=eq.${ex.id}` }, (p) => { rows.push(p.new); draw(); if (p.new.student === watchedStudent) follow(); })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'moves', filter: `exercise_id=eq.${ex.id}` }, async (p) => {
+      if (p.new.action === 'undo') {
+        const { data, error } = await sb.from('moves').select('*').eq('exercise_id', ex.id).order('created_at').order('id');
+        if (error) return;
+        rows.splice(0, rows.length, ...(data || [])); cursor = null;
+      } else rows.push(p.new);
+      draw(); if (p.new.student === watchedStudent) follow();
+    })
     .subscribe();
 }
 
