@@ -279,6 +279,7 @@ async function student() {
       const row = document.createElement('div');
       row.className = 'exercise-row';
       row.innerHTML = `<b>${items.indexOf(ex) + 1}. ${esc(ex.title)}</b><span class="exercise-side-label">You play ${esc(ex.student_color || 'white')}</span>`;
+      if (ex.description) row.insertAdjacentHTML('beforeend', `<span class="muted">${esc(ex.description)}</span>`);
       const free = FREE_SECTIONS.includes(selectedSection);
       const modes = free ? [['Attempt', 'attempt']] : selectedSection === 'opening' ? [['Study line', 'study']] : [['Study line', 'study'], ['Play both sides', 'self']];
       if (selectedSection !== 'opening' && !free) modes.splice(1, 0, ['Play vs engine', 'engine']);
@@ -965,6 +966,34 @@ const SECTIONS = [['opening', 'Opening'], ['middlegame', 'Middlegame'], ['endgam
 
 // Splits one section's exercises by subsection. `sub` is undefined when the section has none.
 const compareTitles = (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { numeric: true, sensitivity: 'base' });
+// Allocate chapter numbers within the destination subsection, without renaming existing exercises.
+async function chapterNames(section, subsection, titles) {
+  let q = sb.from('exercises').select('title').eq('section', section);
+  q = subsection ? q.eq('subsection_id', subsection) : q.is('subsection_id', null);
+  const { data, error } = await q;
+  if (error) throw error;
+  const used = new Set((data || []).map(x => (x.title || '').trim().toLowerCase()));
+  let n = 1;
+  return titles.map(description => {
+    while (used.has(`chapter ${n}`)) n++;
+    const title = `Chapter ${n++}`; used.add(title.toLowerCase());
+    return { title, description: description || '' };
+  });
+}
+
+function exportExercisePGN(ex, variations) {
+  const quote = s => JSON.stringify(String(s || '').replace(/[\r\n]/g, ' ')).slice(1, -1);
+  const games = [{name: ex.title, moves: ex.solution || []}, ...variations.map(v => ({name: `${ex.title} - ${v.name}`, moves: v.moves || []}))];
+  const pgn = games.map(g => {
+    const ch = new Chess(ex.fen);
+    for (const san of g.moves) { try { ch.move(san); } catch { throw new Error(`Invalid move in ${g.name}: ${san}`); } }
+    const body = ch.pgn({ max_width: 80, newline_char: '\n' }).split('\n').filter(l => !l.startsWith('[')).join('\n').trim() || '*';
+    return `[Event "${quote(g.name)}"]\n[ChapterName "${quote(g.name)}"]\n[SetUp "1"]\n[FEN "${quote(ex.fen)}"]\n[Result "*"]\n[Description "${quote(ex.description)}"]\n\n${body}`;
+  }).join('\n\n');
+  const url = URL.createObjectURL(new Blob([pgn + '\n'], {type:'application/x-chess-pgn'}));
+  const a = document.createElement('a'); a.href = url; a.download = `${ex.title.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 function groupBySubsection(exercises, subs, section) {
   const own = subs.filter(s => s.section === section).sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true, sensitivity:'base'}));
   const sorted = [...exercises].sort(compareTitles);
@@ -1017,7 +1046,7 @@ function openPositionEditor(existing = null) {
     $('#setup-board').querySelectorAll('.setup-square').forEach(b=>b.title=`${'abcdefgh'[Number(b.dataset.square)%8]}${8-Math.floor(Number(b.dataset.square)/8)}`);
   };
   const pieceRow = color => SETUP_PIECES.filter(p=>p[0]===color).map(p=>`<button type="button" class="setup-piece" data-color="${p[0]}" data-role="${p[1]}" title="${p[0]} ${p[1]}">${p[2]}</button>`).join('');
-  host.innerHTML = `<section class="position-editor"><div class="position-editor-head"><h3>${existing?'Edit starting position':'Set up a new position'}</h3><button type="button" id="close-position-editor">Close</button></div><div class="position-editor-layout"><div><div id="setup-board" class="setup-board"></div><div class="setup-board-tools"><button type="button" id="setup-clear">Clear board</button><button type="button" id="setup-start">Starting position</button><button type="button" id="setup-flip">Flip board</button></div></div><div class="setup-controls"><label>Choose a piece</label><div id="setup-piece-palette" class="setup-piece-palette"><div class="setup-piece-row" aria-label="White pieces">${pieceRow('white')}</div><div class="setup-piece-row" aria-label="Black pieces">${pieceRow('black')}</div><div class="setup-piece-row setup-trash-row"><button type="button" class="setup-piece setup-trash" data-role="empty" title="Remove piece from square" aria-label="Remove piece">🗑</button></div></div><label>Section <select id="setup-section">${SECTIONS.map(([key,name])=>`<option value="${key}">${name}</option>`).join('')}</select></label><label>Subsection <select id="setup-subsection"><option value="">General (no subsection)</option></select></label><label>Position title <input id="setup-title" maxlength="120" value="${esc(existing?.title || '')}" placeholder="e.g. Back-rank checkmate"></label><label>Side to move <select id="setup-turn"><option value="w">White</option><option value="b">Black</option></select></label><label>Student plays <select id="setup-student"><option value="white">White</option><option value="black">Black</option></select></label><label>Board orientation <select id="setup-orientation"><option value="white">White at bottom</option><option value="black">Black at bottom</option></select></label><p class="muted">Select a white or black piece, then click a square to place it. Click the same piece on its square to remove it, or use the trash button.</p><button type="button" id="save-position">${existing?'Save position changes':'Add exercise'}</button><span id="setup-message" class="muted"></span></div></div></section>`;
+  host.innerHTML = `<section class="position-editor"><div class="position-editor-head"><h3>${existing?'Edit starting position':'Set up a new position'}</h3><button type="button" id="close-position-editor">Close</button></div><div class="position-editor-layout"><div><div id="setup-board" class="setup-board"></div><div class="setup-board-tools"><button type="button" id="setup-clear">Clear board</button><button type="button" id="setup-start">Starting position</button><button type="button" id="setup-flip">Flip board</button></div></div><div class="setup-controls"><label>Choose a piece</label><div id="setup-piece-palette" class="setup-piece-palette"><div class="setup-piece-row" aria-label="White pieces">${pieceRow('white')}</div><div class="setup-piece-row" aria-label="Black pieces">${pieceRow('black')}</div><div class="setup-piece-row setup-trash-row"><button type="button" class="setup-piece setup-trash" data-role="empty" title="Remove piece from square" aria-label="Remove piece">🗑</button></div></div><label>Section <select id="setup-section">${SECTIONS.map(([key,name])=>`<option value="${key}">${name}</option>`).join('')}</select></label><label>Subsection <select id="setup-subsection"><option value="">General (no subsection)</option></select></label><label>Position title <input id="setup-title" maxlength="120" value="${esc(existing?.description || existing?.title || '')}" placeholder="e.g. Back-rank checkmate"></label><label>Side to move <select id="setup-turn"><option value="w">White</option><option value="b">Black</option></select></label><label>Student plays <select id="setup-student"><option value="white">White</option><option value="black">Black</option></select></label><label>Board orientation <select id="setup-orientation"><option value="white">White at bottom</option><option value="black">Black at bottom</option></select></label><p class="muted">Select a white or black piece, then click a square to place it. Click the same piece on its square to remove it, or use the trash button.</p><button type="button" id="save-position">${existing?'Save position changes':'Add exercise'}</button><span id="setup-message" class="muted"></span></div></div></section>`;
   $('#setup-student').value=existing?.student_color || 'white'; $('#setup-orientation').value=orientation;
   $('#setup-section').value=existing?.section || 'middlegame';
   const fillSetupSubs=()=>{const sec=$('#setup-section').value,sub=$('#setup-subsection');sub.innerHTML='<option value="">General (no subsection)</option>'+teacherSubsections.filter(x=>x.section===sec).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');};
@@ -1038,7 +1067,12 @@ function openPositionEditor(existing = null) {
     const section=$('#setup-section').value;const subsection=$('#setup-subsection').value || null;
     const payload={title,fen,student_color:$('#setup-student').value,board_orientation:orientation,section,subsection_id:subsection};
     const button=$('#save-position');button.disabled=true;message.textContent='Saving…';
-    const result=existing?await sb.from('exercises').update(payload).eq('id',existing.id):await sb.from('exercises').insert(payload);
+    let result;
+    try {
+      if (!existing) Object.assign(payload, (await chapterNames(section, subsection, [title]))[0]);
+      else { delete payload.title; payload.description = title; }
+      result=existing?await sb.from('exercises').update(payload).eq('id',existing.id):await sb.from('exercises').insert(payload);
+    } catch(e) { result={error:e}; }
     button.disabled=false;if(result.error){message.textContent=`Could not save: ${result.error.message}`;return;}
     host.innerHTML=existing?'<p class="muted" role="status">Position updated.</p>':'';if($('#imsg'))$('#imsg').textContent=existing?'Position updated.':'Position added.';listExercises();
   };
@@ -1148,8 +1182,9 @@ async function teacher() {
       const parsed = await loadImport();
       const section = $('#exercise-section').value;
       const subsection = $('#exercise-subsection').value;
-      const extra = subsection ? { section, subsection_id: subsection } : { section };
-      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, orientation, ...row }) => ({ ...row, board_orientation: orientation, ...extra })));
+      const extra = { section, subsection_id: subsection || null };
+      const names = await chapterNames(section, subsection, parsed.map(c => c.title));
+      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, orientation, ...row }, i) => ({ ...row, ...names[i], board_orientation: orientation, ...extra })));
       if (error) throw error;
       const varRows = parsed.flatMap((c) => c.variations.map((v) => ({ exercise_id: c.id, name: v.name, moves: v.moves })));
       let note = '';
@@ -1296,6 +1331,32 @@ async function listExercises() {
     .filter((s) => s.section === key)
     .map((s) => `<option value="${key}|${s.id}">${name} › ${esc(s.name)}</option>`).join('')).join('');
 
+  const selected = new Set();
+  const bulk = document.createElement('div');
+  bulk.className = 'subsection-add';
+  bulk.innerHTML = `<label><input type="checkbox" class="bulk-all"> Select all shown</label><select class="bulk-place" aria-label="Move selected to">${places}</select><button class="bulk-move">Move selected</button>${FREE_SECTIONS.includes(section) ? '<input class="bulk-limit" type="number" min="1" max="200" step="1" placeholder="Max moves (blank = none)" style="width:170px"><button class="bulk-save">Set max moves</button>' : ''}`;
+  filter.after(bulk);
+  const all = bulk.querySelector('.bulk-all');
+  const sync = () => { const checks = [...grid.querySelectorAll('.bulk-check')]; all.checked = checks.length > 0 && checks.every(c => c.checked); all.indeterminate = checks.some(c => c.checked) && !all.checked; };
+  all.onchange = () => { grid.querySelectorAll('.bulk-check').forEach(c => { c.checked = all.checked; c.onchange(); }); sync(); };
+  const bulkUpdate = async (change, button) => {
+    if (!selected.size) return alert('Select at least one position.');
+    button.disabled = true;
+    const { error } = await sb.from('exercises').update(change).in('id', [...selected]);
+    button.disabled = false;
+    if (error) return alert('Could not update selected positions: ' + error.message);
+    listExercises();
+  };
+  bulk.querySelector('.bulk-move').onclick = e => {
+    const [section, sub] = bulk.querySelector('.bulk-place').value.split('|');
+    bulkUpdate({section, subsection_id:sub || null}, e.currentTarget);
+  };
+  const bulkSave = bulk.querySelector('.bulk-save');
+  if (bulkSave) bulkSave.onclick = e => {
+    const raw = bulk.querySelector('.bulk-limit').value.trim(), value = raw === '' ? null : Number(raw);
+    if (value !== null && (!Number.isInteger(value) || value < 1 || value > 200)) return alert('Enter a whole number from 1 to 200, or leave blank for no limit.');
+    bulkUpdate({move_limit:value}, e.currentTarget);
+  };
   groups.filter(g => teacherSubFilter === 'all' || subsectionKey(g.sub) === teacherSubFilter).forEach(({ sub, items }) => {
     if (sub !== undefined) {
       const head = document.createElement('div');
@@ -1321,6 +1382,17 @@ async function listExercises() {
       const row = document.createElement('div');
       row.className = 'exercise-row teacher-row';
       row.innerHTML = `<b>${items.indexOf(ex) + 1}. ${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><select class="exercise-orientation-select" aria-label="Board orientation"><option value="white">Board: White</option><option value="black">Board: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="edit-position">Edit position</button><button class="visibility-btn">Visibility</button><button class="d">Delete</button>`;
+      const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'bulk-check'; check.setAttribute('aria-label', 'Select ' + ex.title); row.prepend(check);
+      check.onchange = () => { if (check.checked) selected.add(ex.id); else selected.delete(ex.id); sync(); };
+      if (ex.description) row.querySelector('b').insertAdjacentHTML('afterend', `<span class="muted">${esc(ex.description)}</span>`);
+      const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = 'Export PGN';
+      exportButton.onclick = async () => {
+        exportButton.disabled = true;
+        try { const {data, error} = await sb.from('variations').select('*').eq('exercise_id', ex.id); if (error) throw error; exportExercisePGN(ex, data || []); }
+        catch(e) { alert('Could not export PGN: ' + e.message); }
+        finally { exportButton.disabled = false; }
+      };
+      row.append(exportButton);
       const placeSelect = row.querySelector('.exercise-section-select');
       const sideSelect = row.querySelector('.exercise-side-select');
       sideSelect.value = ex.student_color || 'white';
