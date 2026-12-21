@@ -981,17 +981,23 @@ async function chapterNames(section, subsection, titles) {
   });
 }
 
-function exportExercisePGN(ex, variations) {
+function exercisePGN(ex, variations) {
   const quote = s => JSON.stringify(String(s || '').replace(/[\r\n]/g, ' ')).slice(1, -1);
   const games = [{name: ex.title, moves: ex.solution || []}, ...variations.map(v => ({name: `${ex.title} - ${v.name}`, moves: v.moves || []}))];
-  const pgn = games.map(g => {
+  return games.map(g => {
     const ch = new Chess(ex.fen);
     for (const san of g.moves) { try { ch.move(san); } catch { throw new Error(`Invalid move in ${g.name}: ${san}`); } }
     const body = ch.pgn({ max_width: 80, newline_char: '\n' }).split('\n').filter(l => !l.startsWith('[')).join('\n').trim() || '*';
     return `[Event "${quote(g.name)}"]\n[ChapterName "${quote(g.name)}"]\n[SetUp "1"]\n[FEN "${quote(ex.fen)}"]\n[Result "*"]\n[Description "${quote(ex.description)}"]\n\n${body}`;
   }).join('\n\n');
+}
+async function exportPositionsPGN(exercises, filename) {
+  if (!exercises.length) throw new Error('No positions to export.');
+  const {data, error} = await sb.from('variations').select('*').in('exercise_id', exercises.map(ex => ex.id));
+  if (error) throw error;
+  const pgn = exercises.map(ex => exercisePGN(ex, (data || []).filter(v => v.exercise_id === ex.id))).join('\n\n');
   const url = URL.createObjectURL(new Blob([pgn + '\n'], {type:'application/x-chess-pgn'}));
-  const a = document.createElement('a'); a.href = url; a.download = `${ex.title.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`; a.click();
+  const a = document.createElement('a'); a.href = url; a.download = `${filename.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function groupBySubsection(exercises, subs, section) {
@@ -1338,7 +1344,7 @@ async function listExercises() {
   filter.after(bulk);
   const all = bulk.querySelector('.bulk-all');
   const sync = () => { const checks = [...grid.querySelectorAll('.bulk-check')]; all.checked = checks.length > 0 && checks.every(c => c.checked); all.indeterminate = checks.some(c => c.checked) && !all.checked; };
-  all.onchange = () => { grid.querySelectorAll('.bulk-check').forEach(c => { c.checked = all.checked; c.onchange(); }); sync(); };
+  all.onchange = () => { const checked = all.checked; grid.querySelectorAll('.bulk-check').forEach(c => { c.checked = checked; c.onchange(); }); sync(); };
   const bulkUpdate = async (change, button) => {
     if (!selected.size) return alert('Select at least one position.');
     button.disabled = true;
@@ -1362,6 +1368,17 @@ async function listExercises() {
       const head = document.createElement('div');
       head.className = 'subsection-head';
       head.innerHTML = `<h3 class="subsection-title">${esc(sub?.name || 'General')}</h3>${sub ? '<button class="r">Rename</button><button class="x">Remove</button>' : ''}`;
+      const exportGroup = document.createElement('button');
+      exportGroup.type = 'button'; exportGroup.textContent = 'Export PGN';
+      exportGroup.title = 'Export selected positions in this subsection, or all if none selected';
+      head.append(exportGroup);
+      exportGroup.onclick = async () => {
+        const chosen = items.filter(ex => selected.has(ex.id));
+        exportGroup.disabled = true;
+        try { await exportPositionsPGN(chosen.length ? chosen : items, sub?.name || label); }
+        catch (e) { alert('Could not export PGN: ' + e.message); }
+        finally { exportGroup.disabled = false; }
+      };
       if (sub) {
         head.querySelector('.r').onclick = async () => {
           const name = prompt('New subsection name', sub.name)?.trim().slice(0, 60);
@@ -1381,14 +1398,14 @@ async function listExercises() {
     items.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row teacher-row';
-      row.innerHTML = `<b>${items.indexOf(ex) + 1}. ${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><select class="exercise-orientation-select" aria-label="Board orientation"><option value="white">Board: White</option><option value="black">Board: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="edit-position">Edit position</button><button class="visibility-btn">Visibility</button><button class="d">Delete</button>`;
+      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><select class="exercise-orientation-select" aria-label="Board orientation"><option value="white">Board: White</option><option value="black">Board: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="edit-position">Edit position</button><button class="visibility-btn">Visibility</button><button class="d">Delete</button>`;
       const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'bulk-check'; check.setAttribute('aria-label', 'Select ' + ex.title); row.prepend(check);
       check.onchange = () => { if (check.checked) selected.add(ex.id); else selected.delete(ex.id); sync(); };
       if (ex.description) row.querySelector('b').insertAdjacentHTML('afterend', `<span class="muted">${esc(ex.description)}</span>`);
       const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = 'Export PGN';
       exportButton.onclick = async () => {
         exportButton.disabled = true;
-        try { const {data, error} = await sb.from('variations').select('*').eq('exercise_id', ex.id); if (error) throw error; exportExercisePGN(ex, data || []); }
+        try { await exportPositionsPGN([ex], ex.title); }
         catch(e) { alert('Could not export PGN: ' + e.message); }
         finally { exportButton.disabled = false; }
       };
