@@ -612,7 +612,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
         </div>` : ''}
         <p id="msg" aria-live="polite"></p>
         ${limit ? '<p id="move-count"></p>' : ''}
-        <div class="var-controls"><button type="button" id="pl-start" title="Start">⏮</button><button type="button" id="pl-prev" title="Back">◀</button><button type="button" id="pl-next" title="Forward">▶</button><button type="button" id="pl-end" title="End">⏭</button></div>
+        <div id="answer-top" hidden></div><div class="var-controls"><button type="button" id="pl-start" title="Start">⏮</button><button type="button" id="pl-prev" title="Back">◀</button><button type="button" id="pl-next" title="Forward">▶</button><button type="button" id="pl-end" title="End">⏭</button></div>
         <section class="student-moves"><h3>Moves</h3><div id="move-list">No moves yet.</div><button id="return-current" hidden>Return to current position</button></section>
         <div class="student-game-actions">
           <button id="takeback" disabled>↶ Take Back</button>
@@ -811,33 +811,38 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     for (let i = 0; i < aPos; i++) { try { const m = pos.move(line.moves[i]); last = [m.from, m.to]; } catch { aPos = i; break; } }
     cg.set({ fen: pos.fen(), turnColor: colorName(pos.turn()), check: pos.isCheck(), lastMove: last, movable: { color: undefined, dests: new Map() } });
   }
+  const topAreas = () => [$('#pl-start').parentElement, $('#move-list').closest('.student-moves')];
   function renderAnswer() {
-    const panel = $('#answer-panel');
+    const panel = $('#answer-panel'), top = $('#answer-top');
     const line = answerData.lines[aLine];
     let html = '';
     if (answerData.description) html += `<p class="answer-description">${esc(answerData.description)}</p>`;
     if (answerData.text) html += `<p class="answer-description">${esc(answerData.text)}</p>`;
     if (answerData.lines.length > 1) html += `<div class="answer-lines">${answerData.lines.map((v, i) => `<button type="button" class="al ${i === aLine ? 'active' : ''}" data-i="${i}">${esc(v.name || `Answer ${i + 1}`)}</button>`).join(' ')}</div>`;
+    let topHtml = '';
     if (line) {
       const mark = line.annotations?.[String(aPos - 1)];
-      html += `${answerData.lines.length > 1 ? '' : `<h4>${esc(line.name || 'Answer')}</h4>`}${line.description ? `<p>${esc(line.description)}</p>` : ''}
-        <div class="var-controls"><button type="button" id="pa-start" title="Start">⏮</button><button type="button" id="pa-prev" title="Back">◀</button><button type="button" id="pa-next" title="Forward">▶</button><button type="button" id="pa-end" title="End">⏭</button></div>
-        <div class="answer-moves">${numbered(ex.fen, line.moves || []).map((m) => `${m.prefix ? `<span class="mn">${m.prefix}</span>` : ''}<button type="button" class="vm ${m.idx === aPos ? 'active' : ''}" data-pos="${m.idx}">${esc(m.san)}</button>`).join('')}</div>
+      html += `${answerData.lines.length > 1 ? '' : `<h4>${esc(line.name || 'Answer')}</h4>`}${line.description ? `<p class="answer-description">${esc(line.description)}</p>` : ''}
         <p class="answer-note">${mark ? esc([mark.glyph, mark.comment].filter(Boolean).join('  ')) : ''}</p>`;
+      topHtml = `<div class="var-controls"><button type="button" id="pa-start" title="Start">⏮</button><button type="button" id="pa-prev" title="Back">◀</button><button type="button" id="pa-next" title="Forward">▶</button><button type="button" id="pa-end" title="End">⏭</button></div>
+        <section class="student-moves"><h3>Answer moves</h3><div class="answer-moves">${numbered(ex.fen, line.moves || []).map((m) => `${m.prefix ? `<span class="mn">${m.prefix}</span>` : ''}<button type="button" class="vm ${m.idx === aPos ? 'active' : ''}" data-pos="${m.idx}">${esc(m.san)}</button>`).join('')}</div></section>`;
     }
     panel.innerHTML = html;
+    top.innerHTML = topHtml;
     panel.querySelectorAll('.al').forEach((b) => { b.onclick = () => { aLine = Number(b.dataset.i); aPos = 0; showAnswerPosition(); renderAnswer(); }; });
-    const go = (p) => { aPos = Math.max(0, Math.min(line.moves.length, p)); showAnswerPosition(); renderAnswer(); };
     if (line) {
+      const go = (p) => { aPos = Math.max(0, Math.min(line.moves.length, p)); showAnswerPosition(); renderAnswer(); };
       $('#pa-start').onclick = () => go(0); $('#pa-prev').onclick = () => go(aPos - 1);
       $('#pa-next').onclick = () => go(aPos + 1); $('#pa-end').onclick = () => go(line.moves.length);
-      panel.querySelectorAll('.vm').forEach((b) => { b.onclick = () => go(Number(b.dataset.pos)); });
+      top.querySelectorAll('.vm').forEach((b) => { b.onclick = () => go(Number(b.dataset.pos)); });
     }
   }
   function closeAnswer() {
     if (!answerOpen) return;
     answerOpen = false;
     $('#answer-panel').hidden = true;
+    $('#answer-top').hidden = true;
+    topAreas().forEach((el) => { if (el) el.style.display = ''; });
     $('#check-answer').textContent = 'Check answer';
     const m = history.at(-1)?.move;
     sync(m ? [m.from, m.to] : undefined);
@@ -849,6 +854,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
     answerOpen = true;
     $('#answer-panel').hidden = false;
+    if (answerData.lines.length) { $('#answer-top').hidden = false; topAreas().forEach((el) => { if (el) el.style.display = 'none'; }); }
     $('#check-answer').textContent = 'Hide answer';
     aLine = 0; aPos = 0;
     if (answerData.lines.length) showAnswerPosition();
@@ -1780,15 +1786,15 @@ async function answerEditor(ex) {
   if (old && !Array.isArray(old) && old.kind === 'board-answers-v1' && (ex.solution || []).length && !lines.some(v => v.name === 'Main line')) lines.unshift({ name: 'Main line', description: '', moves: [...(ex.solution || [])], annotations: { ...(old.mainAnnotations || {}) } });
   const { data: importedBranches } = await sb.from('variations').select('name,moves').eq('exercise_id', ex.id).order('created_at');
   (importedBranches || []).forEach(v => { if (!lines.some(x => JSON.stringify(x.moves) === JSON.stringify(v.moves || []))) lines.push({ name: v.name || 'Variation', description: '', moves: [...(v.moves || [])], annotations: {} }); });
-  let moves = [], pos = 0, edit = -1, ch = new Chess(ex.fen);
+  let moves = [], pos = 0, edit = -1, ch = new Chess(ex.fen), draft = {}; // draft = move comments of a line not saved yet
   app.innerHTML = `<button id="ans-back">← Back to exercises</button><h2>${esc(ex.title)} — answer editor</h2>
     <div class="student-game-layout"><div class="board-wrap"><div id="ans-board" class="board"></div></div>
     <aside class="student-game-sidebar"><p>Play both sides on the board. Save each line separately.</p>
     <div id="ans-moves" class="var-moves"></div><div class="var-controls"><button id="ans-start">⏮</button><button id="ans-prev">◀</button><button id="ans-next">▶</button><button id="ans-end">⏭</button></div>
-    <label>Answer description (shown to students)<textarea id="ans-description" rows="4" placeholder="Explain the answer to the student"></textarea></label>
-    <label>Variation name <input id="ans-name" placeholder="Optional"></label>
-    <label>Variation description (optional)<textarea id="ans-line-description" rows="3" placeholder="Explain this variation"></textarea></label>
-    <label>Comment for selected move<textarea id="ans-move-comment" rows="3" placeholder="Select a move, then add its explanation"></textarea></label>
+    <label>1. Overall answer description — shown to students above the answer<textarea id="ans-description" rows="4" placeholder="Explain the answer to the student"></textarea></label>
+    <label>2. Variation name (the tab students click) <input id="ans-name" placeholder="Optional"></label>
+    <label>3. Description of this variation — shown when students view this line<textarea id="ans-line-description" rows="3" placeholder="Explain this variation"></textarea></label>
+    <label>4. Comment on the selected move — shown when students reach that move<textarea id="ans-move-comment" rows="3" placeholder="Select a move, then add its explanation"></textarea></label>
     <button id="ans-save">Save variation</button><button id="ans-new">New / clear board</button>
     <p id="ans-msg" role="status"></p><h3>Answer variations</h3><div id="ans-list"></div>
     <button id="ans-commit">Save all answers</button></aside></div>`;
@@ -1804,8 +1810,8 @@ async function answerEditor(ex) {
     pos=Math.max(0,Math.min(p,moves.length)); ch=new Chess(ex.fen); let last;
     for(let i=0;i<pos;i++){try{const m=ch.move(moves[i]);last=[m.from,m.to];}catch{pos=i;break;}}
     show(last);
-    const current = edit >= 0 ? lines[edit] : null;
-    $('#ans-move-comment').value = current?.annotations?.[String(pos - 1)]?.comment || '';
+    const marks = edit >= 0 ? lines[edit].annotations : draft;
+    $('#ans-move-comment').value = marks?.[String(pos - 1)]?.comment || '';
   }
   function onMove(from,to) {
     let promotion;
@@ -1814,7 +1820,7 @@ async function answerEditor(ex) {
     if(moves[pos]===m.san) pos++; else {moves=moves.slice(0,pos);moves.push(m.san);pos=moves.length;}
     show([from,to]);
   }
-  function reset(){moves=[];edit=-1;$('#ans-name').value='';$('#ans-line-description').value='';$('#ans-move-comment').value='';go(0);}
+  function reset(){moves=[];edit=-1;draft={};$('#ans-name').value='';$('#ans-line-description').value='';$('#ans-move-comment').value='';go(0);}
   function list(){
     const box=$('#ans-list'); box.innerHTML='';
     lines.forEach((v,i)=>{const r=document.createElement('div');r.textContent=(v.name||`Answer ${i+1}`)+' ';
@@ -1824,9 +1830,13 @@ async function answerEditor(ex) {
   $('#ans-back').onclick=()=>{if(confirm('Return to exercises? Unsaved answer changes will be lost.'))returnToTeacherExercises();};
   $('#ans-start').onclick=()=>go(0);$('#ans-prev').onclick=()=>go(pos-1);$('#ans-next').onclick=()=>go(pos+1);$('#ans-end').onclick=()=>go(moves.length);
   $('#ans-new').onclick=reset;
-  $('#ans-move-comment').onchange=()=>{if(edit<0)return msg('Save this line first, then edit comments on its moves.');const comment=$('#ans-move-comment').value.trim();const marks={...(lines[edit].annotations||{})};if(comment)marks[String(pos-1)]={...(marks[String(pos-1)]||{}),comment};else delete marks[String(pos-1)];lines[edit].annotations=marks;msg('Move comment updated. Save all answers to apply changes.');};
-  $('#ans-save').onclick=()=>{if(!moves.length)return msg('Play at least one move first.');const v={name:$('#ans-name').value.trim()||`Answer ${edit<0?lines.length+1:edit+1}`,description:$('#ans-line-description').value.trim(),moves:[...moves],annotations:{...(edit>=0?lines[edit].annotations:{})}};if(edit<0)lines.push(v);else lines[edit]=v;reset();list();msg('Variation added. Save all answers to apply changes.');};
-  $('#ans-commit').onclick=async()=>{if(moves.length)return msg('Save the current variation or clear it first.');const b=$('#ans-commit');b.disabled=true;const description=$('#ans-description').value.trim();const value=(lines.length||description)?JSON.stringify({kind:'board-answers-v1',description,lines}):null;const {error}=await sb.from('exercises').update({teacher_answer:value}).eq('id',ex.id);b.disabled=false;if(error)return msg('Could not save: '+error.message);ex.teacher_answer=value;msg('Answers saved.');returnToTeacherExercises();};
+  $('#ans-move-comment').onchange=()=>{if(!pos)return msg('Select a move first, then add its comment.');const comment=$('#ans-move-comment').value.trim();const marks=edit>=0?(lines[edit].annotations=lines[edit].annotations||{}):draft;if(comment)marks[String(pos-1)]={...(marks[String(pos-1)]||{}),comment};else delete marks[String(pos-1)];msg('Move comment noted. Press Save variation, then Save all answers.');};
+  // While editing a saved line, its name and description update as soon as the box is left.
+  $('#ans-line-description').onchange=()=>{if(edit>=0){lines[edit].description=$('#ans-line-description').value.trim();msg('Variation description updated. Save all answers to apply changes.');}};
+  $('#ans-name').onchange=()=>{if(edit>=0){lines[edit].name=$('#ans-name').value.trim()||lines[edit].name;list();msg('Variation name updated. Save all answers to apply changes.');}};
+  function saveVariation(){const v={name:$('#ans-name').value.trim()||`Answer ${edit<0?lines.length+1:edit+1}`,description:$('#ans-line-description').value.trim(),moves:[...moves],annotations:{...(edit>=0?lines[edit].annotations:draft)}};if(edit<0)lines.push(v);else lines[edit]=v;reset();list();}
+  $('#ans-save').onclick=()=>{if(!moves.length)return msg('Play at least one move first.');saveVariation();msg('Variation added. Save all answers to apply changes.');};
+  $('#ans-commit').onclick=async()=>{if(moves.length)saveVariation();const b=$('#ans-commit');b.disabled=true;const description=$('#ans-description').value.trim();const value=(lines.length||description)?JSON.stringify({kind:'board-answers-v1',description,lines}):null;const {error}=await sb.from('exercises').update({teacher_answer:value}).eq('id',ex.id);b.disabled=false;if(error)return msg('Could not save: '+error.message);ex.teacher_answer=value;msg('Answers saved.');returnToTeacherExercises();};
   list();go(0);
 }
 
