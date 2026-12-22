@@ -1458,7 +1458,7 @@ async function listExercises() {
     items.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row teacher-row';
-      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><select class="exercise-orientation-select" aria-label="Board orientation"><option value="white">Board: White</option><option value="black">Board: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="edit-position">Edit position</button><button class="visibility-btn">Visibility</button><button class="d">Delete</button>`;
+      row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><select class="exercise-orientation-select" aria-label="Board orientation"><option value="white">Board: White</option><option value="black">Board: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="edit-position">Edit position</button><button class="d">Delete</button>`;
       const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'bulk-check'; check.setAttribute('aria-label', 'Select ' + ex.title); row.prepend(check);
       check.onchange = () => { if (check.checked) selected.add(ex.id); else selected.delete(ex.id); sync(); };
       if (ex.description) row.querySelector('b').insertAdjacentHTML('afterend', `<span class="muted">${esc(ex.description)}</span>`);
@@ -1493,7 +1493,6 @@ async function listExercises() {
       };
       if (section === 'opening') row.querySelector('.edit-position').remove();
       else row.querySelector('.edit-position').onclick = () => openPositionEditor(ex);
-      row.querySelector('.visibility-btn').onclick = () => manageExerciseVisibility(ex, row);
       if (section === 'opening') row.querySelector('.o').remove();
       else row.querySelector('.o').onclick = () => results(ex);
       if (FREE_SECTIONS.includes(section)) {
