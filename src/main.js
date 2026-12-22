@@ -308,6 +308,16 @@ async function student() {
         past.onclick = () => myAttempts(ex, session.user.id);
         row.append(past);
       }
+      if (free) {
+        const answer = document.createElement('button'); answer.textContent = 'Check answer';
+        answer.onclick = () => {
+          if (!ex.teacher_answer) return alert('No answer has been provided for this exercise yet.');
+          const panel = row.querySelector('.student-answer');
+          if (panel) { panel.remove(); return; }
+          const p = document.createElement('p'); p.className = 'student-answer'; p.textContent = ex.teacher_answer; row.append(p);
+        };
+        row.append(answer);
+      }
       grid.append(row);
       });
     });
@@ -1363,6 +1373,35 @@ async function listExercises() {
   bulk.className = 'subsection-add';
   bulk.innerHTML = `<label><input type="checkbox" class="bulk-all"> Select all shown</label><select class="bulk-place" aria-label="Move selected to">${places}</select><button class="bulk-move">Move selected</button>${FREE_SECTIONS.includes(section) ? '<input class="bulk-limit" type="number" min="1" max="200" step="1" placeholder="Max moves (blank = none)" style="width:170px"><button class="bulk-save">Set max moves</button>' : ''}`;
   filter.after(bulk);
+  const bulkVisibility = document.createElement('button');
+  bulkVisibility.type = 'button'; bulkVisibility.textContent = 'Set visibility';
+  bulk.append(bulkVisibility);
+  bulkVisibility.onclick = async () => {
+    if (!selected.size) return alert('Select at least one position.');
+    const ids = [...selected];
+    const [{data: classes, error: ce}, {data: students, error: se}] = await Promise.all([
+      sb.from('chess_classes').select('*').order('name'), sb.rpc('list_students')
+    ]);
+    if (ce || se) return alert('Could not load visibility targets: ' + (ce || se).message);
+    const old = bulk.nextElementSibling;
+    if (old?.classList.contains('bulk-visibility-panel')) { old.remove(); return; }
+    const panel = document.createElement('div'); panel.className = 'visibility-panel bulk-visibility-panel';
+    panel.innerHTML = `<h4>Visibility for ${ids.length} selected positions</h4><p>Choose a target and apply to all selected positions. Other targets are unchanged.</p><select class="target"><option value="">Choose class or student</option>${(classes || []).map(c => `<option value="class|${c.id}">Class: ${esc(c.name)}</option>`).join('')}${(students || []).map(st => `<option value="student|${st.user_id}">Student: ${esc(st.username || st.full_name || st.email)}</option>`).join('')}</select><button class="show">Show</button><button class="hide">Hide</button><button class="close">Close</button>`;
+    bulk.after(panel);
+    panel.querySelector('.close').onclick = () => panel.remove();
+    const apply = async visible => {
+      const val = panel.querySelector('.target').value;
+      if (!val) return alert('Choose a class or student.');
+      const [kind, target] = val.split('|');
+      const buttons = [...panel.querySelectorAll('button')]; buttons.forEach(b => b.disabled = true);
+      const result = visible ? await sb.from('exercise_visibility').upsert(ids.map(id => ({exercise_id:id,target_type:kind,target_id:target})), {onConflict:'exercise_id,target_type,target_id'}) : await sb.from('exercise_visibility').delete().in('exercise_id', ids).eq('target_type',kind).eq('target_id',target);
+      buttons.forEach(b => b.disabled = false);
+      if (result.error) return alert('Could not update visibility: ' + result.error.message);
+      panel.remove(); alert('Visibility updated for selected positions.');
+    };
+    panel.querySelector('.show').onclick = () => apply(true);
+    panel.querySelector('.hide').onclick = () => apply(false);
+  };
   const all = bulk.querySelector('.bulk-all');
   const sync = () => { const checks = [...grid.querySelectorAll('.bulk-check')]; all.checked = checks.length > 0 && checks.every(c => c.checked); all.indeterminate = checks.some(c => c.checked) && !all.checked; };
   all.onchange = () => { const checked = all.checked; grid.querySelectorAll('.bulk-check').forEach(c => { c.checked = checked; c.onchange(); }); sync(); };
@@ -1475,6 +1514,19 @@ async function listExercises() {
       row.querySelector('.d').onclick = async () => {
         if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }
       };
+      if (FREE_SECTIONS.includes(section)) {
+        const answer = document.createElement('button'); answer.type = 'button'; answer.textContent = 'Edit answer';
+        answer.onclick = async () => {
+          const value = prompt('Answer shown to students (leave blank to remove):', ex.teacher_answer || '');
+          if (value === null) return;
+          answer.disabled = true;
+          const {error} = await sb.from('exercises').update({teacher_answer:value.trim() || null}).eq('id',ex.id);
+          answer.disabled = false;
+          if (error) return alert('Could not save answer: ' + error.message);
+          ex.teacher_answer = value.trim();
+        };
+        row.append(answer);
+      }
       // Keep selection in its own narrow column and group the exercise controls.
       const content = document.createElement('div'); content.className = 'teacher-exercise-content';
       const heading = document.createElement('div'); heading.className = 'teacher-exercise-heading';
