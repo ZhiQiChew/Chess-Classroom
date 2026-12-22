@@ -112,6 +112,24 @@ function numbered(fen, moves) {
   });
 }
 
+// Remember the last portal location so Back returns to the same section and scroll position.
+let studentSelectedSection = 'opening';
+let studentSubFilter = 'all';
+let studentScrollY = 0;
+let teacherActiveTab = 'classes';
+let teacherScrollY = 0;
+function rememberStudentLocation() { studentScrollY = window.scrollY; }
+async function returnToStudent() { await student(); requestAnimationFrame(() => window.scrollTo(0, studentScrollY)); }
+function rememberTeacherLocation() {
+  teacherScrollY = window.scrollY;
+  teacherActiveTab = document.querySelector('[data-teacher-tab].active')?.dataset.teacherTab || teacherActiveTab;
+}
+async function returnToTeacherExercises() {
+  teacherActiveTab = 'exercises';
+  await teacher();
+  requestAnimationFrame(() => window.scrollTo(0, teacherScrollY));
+}
+
 function renderRoute() {
   const route = location.hash.replace(/^#/, '').replace(/\/$/, '') || '/';
   if (route === '/student-login') studentLogin();
@@ -243,6 +261,8 @@ async function student() {
   app.innerHTML = `<h1>Chess practice</h1>
     <p>Signed in as <strong>${esc(studentName)}</strong> <span class="muted">(${esc(email)})</span> <button id="profile-link">My profile</button> <button id="student-out">Sign out</button></p>
     <div id="list">Loading…</div>`;
+  app.querySelectorAll('[data-teacher-tab]').forEach(t => t.classList.toggle('active', t.dataset.teacherTab === teacherActiveTab));
+  app.querySelectorAll('.teacher-tab-panel').forEach(p => p.classList.toggle('active', p.id === `teacher-tab-${teacherActiveTab}`));
   $('#profile-link').onclick = () => { location.hash = '/profile'; };
   $('#student-out').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; };
   const { data, error } = await sb.from('exercises').select('*').order('created_at');
@@ -255,10 +275,10 @@ async function student() {
   (vdata || []).forEach((v) => (varsByEx[v.exercise_id] ||= []).push(v));
   const { data: subData } = await sb.from('subsections').select('*').order('created_at');
   const subs = subData || [];
-  let selectedSection = 'opening';
-  let studentSubFilter = 'all';
+  let selectedSection = studentSelectedSection;
   list.innerHTML = `<nav class="section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab" data-section="${key}">${label}</button>`).join('')}</nav><section class="exercise-section" id="section-exercises"><div id="student-sub-filter"></div><div class="exercise-grid" id="student-exercise-grid"></div></section>`;
   const renderSection = () => {
+    studentSelectedSection = selectedSection;
     list.querySelectorAll('.section-tab').forEach((b) => b.classList.toggle('active', b.dataset.section === selectedSection));
     const heading = $('#section-exercises');
     const exercises = data.filter((ex) => (ex.section || 'opening') === selectedSection);
@@ -287,6 +307,7 @@ async function student() {
         const b = document.createElement('button');
         b.textContent = modeLabel;
         b.onclick = () => {
+          rememberStudentLocation();
           if (mode === 'attempt') attemptChoice(ex, studentName, session.user.id);
           else if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
           else if (mode === 'study' && (selectedSection === 'opening' || (ex.solution || []).length || (varsByEx[ex.id] || []).length)) variationViewer(ex, varsByEx[ex.id] || [], studentName, session.user.id, 'study');
@@ -298,43 +319,21 @@ async function student() {
       if (vars.length && selectedSection !== 'opening' && !free) {
         const vb = document.createElement('button');
         vb.textContent = `Variations (${vars.length})`;
-        vb.onclick = () => variationViewer(ex, vars, studentName, session.user.id);
+        vb.onclick = () => { rememberStudentLocation(); variationViewer(ex, vars, studentName, session.user.id); };
         row.append(vb);
       }
       // Attempt history is enabled for Middlegame, Endgame and Checkmate exercises.
       if (['middlegame', 'endgame', 'checkmate'].includes(ex.section)) {
         const past = document.createElement('button');
         past.textContent = 'My attempts';
-        past.onclick = () => myAttempts(ex, session.user.id);
+        past.onclick = () => { rememberStudentLocation(); myAttempts(ex, session.user.id); };
         row.append(past);
-      }
-      if (free) {
-        const answer = document.createElement('button'); answer.textContent = 'Check answer';
-        answer.onclick = () => {
-          if (!ex.teacher_answer) return alert('No answer has been provided for this exercise yet.');
-          const panel = row.querySelector('.student-answer');
-          if (panel) { panel.remove(); return; }
-          const answers = readAnswer(ex.teacher_answer);
-          const area = document.createElement('div'); area.className = 'student-answer';
-          const description = answerDescription(ex.teacher_answer);
-          if (description) { const p = document.createElement('p'); p.style.whiteSpace = 'pre-wrap'; p.textContent = description; area.append(p); }
-          if (typeof answers === 'string') { area.textContent = answers; row.append(area); return; }
-          answers.forEach((v, i) => {
-            const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = v.name || `Answer ${i+1}`;
-            const moves = document.createElement('div'); moves.className = 'student-answer-line';
-            numbered(ex.fen, v.moves).forEach(m => { const item = document.createElement('p'); const mark = v.annotations?.[String(m.idx)]; item.textContent = `${m.prefix || ''} ${m.san}${mark?.glyph ? ' ' + mark.glyph : ''}${mark?.comment ? ' — ' + mark.comment : ''}`; moves.append(item); });
-            btn.onclick = () => { moves.hidden = !moves.hidden; }; area.append(btn, moves);
-            if (v.description) { const p = document.createElement('p'); p.style.whiteSpace = 'pre-wrap'; p.textContent = v.description; area.append(p); }
-          });
-          row.append(area);
-        };
-        row.append(answer);
       }
       grid.append(row);
       });
     });
   };
-  list.querySelectorAll('.section-tab').forEach((b) => { b.onclick = () => { selectedSection = b.dataset.section; studentSubFilter = 'all'; renderSection(); }; });
+  list.querySelectorAll('.section-tab').forEach((b) => { b.onclick = () => { selectedSection = b.dataset.section; studentSelectedSection = selectedSection; studentSubFilter = 'all'; renderSection(); }; });
   renderSection();
 }
 
@@ -359,7 +358,7 @@ async function myAttempts(ex, userId) {
         <div class="my-attempt-detail"><h3>Move history</h3><div id="my-list">Select an attempt.</div></div>
       </aside>
     </div>`;
-  $('#back').onclick = student;
+  $('#back').onclick = returnToStudent;
   const view = Chessground($('#my-board'), { fen: ex.fen, viewOnly: true, orientation: ex.board_orientation || ex.student_color || 'white' });
   const picker = $('#my-attempt-picker');
   const box = $('#my-list');
@@ -511,7 +510,7 @@ function engineSetup(ex, name, userId) {
   app.innerHTML = `<button id="back">← Back</button><h2>Play vs engine</h2>
     <p>${esc(ex.title)} — you play ${side}. Choose the engine level: Level 1 is the easiest, Level 8 is the strongest.</p>
     <div class="engine-levels">${ENGINE_LEVELS.map((l) => `<button type="button" class="engine-level" data-level="${l.level}"><b>Level ${l.level}</b><span>${l.name}</span></button>`).join('')}</div>`;
-  $('#back').onclick = student;
+  $('#back').onclick = returnToStudent;
   app.querySelectorAll('.engine-level').forEach((b) => { b.onclick = () => play(ex, name, 'engine', Number(b.dataset.level), userId); });
 }
 
@@ -551,7 +550,7 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
     cg.set({ fen: ch.fen(), lastMove: last, check: ch.isCheck() });
     renderMoves();
   }
-  $('#back').onclick = student;
+  $('#back').onclick = returnToStudent;
   const renderChooser = () => {
     const box = $('#line-chooser');
     box.innerHTML = lineChooserHTML(ex.fen, main, vars, currentIdx);
@@ -570,10 +569,27 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
 const FREE_SECTIONS = ['middlegame', 'checkmate'];
 
 function attemptChoice(ex, name, userId) {
-  app.innerHTML = `<p><button id="back">← Back</button></p><h2>${esc(ex.title)}</h2><p>How do you want to attempt this?</p><p><button id="at-engine">Play vs engine</button> <button id="at-self">Play both sides</button></p>`;
-  $('#back').onclick = student;
+  app.innerHTML = `<p><button id="back">← Back</button></p><h2>${esc(ex.title)}</h2><p>How do you want to attempt this?</p><p><button id="at-engine">Play vs engine</button> <button id="at-self">Play both sides</button></p>${ex.teacher_answer ? '<section class="attempt-answer"><button type="button" id="check-answer">Check answer</button><div id="attempt-answer-content" hidden></div></section>' : ''}`;
+  $('#back').onclick = returnToStudent;
   $('#at-engine').onclick = () => engineSetup(ex, name, userId);
   $('#at-self').onclick = () => play(ex, name, 'self', 4, userId, []);
+  const check = $('#check-answer');
+  if (check) check.onclick = () => {
+    const panel = $('#attempt-answer-content');
+    if (!panel.hidden) { panel.hidden = true; check.textContent = 'Check answer'; return; }
+    panel.hidden = false; check.textContent = 'Hide answer'; panel.innerHTML = '';
+    const raw = ex.teacher_answer, answers = readAnswer(raw), description = answerDescription(raw);
+    if (description) { const p = document.createElement('p'); p.textContent = description; panel.append(p); }
+    if (typeof answers === 'string') { panel.append(document.createTextNode(answers)); return; }
+    (answers || []).forEach((v, i) => {
+      const title = document.createElement('h4'); title.textContent = v.name || `Answer ${i + 1}`; panel.append(title);
+      if (v.description) { const p = document.createElement('p'); p.textContent = v.description; panel.append(p); }
+      numbered(ex.fen, v.moves || []).forEach(m => {
+        const p = document.createElement('p'); const mark = v.annotations?.[String(m.idx - 1)];
+        p.textContent = `${m.prefix || ''} ${m.san}${mark?.glyph ? ' ' + mark.glyph : ''}${mark?.comment ? ' — ' + mark.comment : ''}`; panel.append(p);
+      });
+    });
+  };
 }
 
 function play(ex, name, mode, skill, userId, savedVariations = []) {
@@ -621,7 +637,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
         <p id="hint-msg" class="hint-message" aria-live="polite"></p>
       </aside>
     </div>`;
-  $('#back').onclick = student;
+  $('#back').onclick = returnToStudent;
   if (openingStudy) {
     const switchLine = (index, nextMode) => {
       const line = openingOptions[index];
@@ -1202,6 +1218,7 @@ async function teacher() {
   app.querySelectorAll('[data-teacher-tab]').forEach(button => {
     button.onclick = () => {
       const target = button.dataset.teacherTab;
+      teacherActiveTab = target; rememberTeacherLocation();
       app.querySelectorAll('[data-teacher-tab]').forEach(tab => tab.classList.toggle('active', tab === button));
       app.querySelectorAll('.teacher-tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === `teacher-tab-${target}`));
     };
@@ -1560,7 +1577,7 @@ async function listExercises() {
       };
       if (FREE_SECTIONS.includes(section)) {
         const answer = document.createElement('button'); answer.type = 'button'; answer.textContent = 'Edit answer';
-        answer.onclick = () => answerEditor(ex);
+        answer.onclick = () => { rememberTeacherLocation(); answerEditor(ex); };
         row.append(answer);
       }
       // Keep selection in its own narrow column and group the exercise controls.
@@ -1752,12 +1769,12 @@ async function answerEditor(ex) {
       const e=document.createElement('button');e.textContent='Edit';e.onclick=()=>{edit=i;moves=[...v.moves];$('#ans-name').value=v.name||'';$('#ans-line-description').value=v.description||'';go(0);msg('Editing variation.');};
       const d=document.createElement('button');d.textContent='Remove';d.onclick=()=>{if(!confirm('Remove this answer variation?'))return;lines.splice(i,1);reset();list();msg('Save all answers to apply changes.');};r.append(e,d);box.append(r);});
   }
-  $('#ans-back').onclick=()=>{if(confirm('Return to exercises? Unsaved answer changes will be lost.'))listExercises();};
+  $('#ans-back').onclick=()=>{if(confirm('Return to exercises? Unsaved answer changes will be lost.'))returnToTeacherExercises();};
   $('#ans-start').onclick=()=>go(0);$('#ans-prev').onclick=()=>go(pos-1);$('#ans-next').onclick=()=>go(pos+1);$('#ans-end').onclick=()=>go(moves.length);
   $('#ans-new').onclick=reset;
   $('#ans-move-comment').onchange=()=>{if(edit<0)return msg('Save this line first, then edit comments on its moves.');const comment=$('#ans-move-comment').value.trim();const marks={...(lines[edit].annotations||{})};if(comment)marks[String(pos-1)]={...(marks[String(pos-1)]||{}),comment};else delete marks[String(pos-1)];lines[edit].annotations=marks;msg('Move comment updated. Save all answers to apply changes.');};
   $('#ans-save').onclick=()=>{if(!moves.length)return msg('Play at least one move first.');const v={name:$('#ans-name').value.trim()||`Answer ${edit<0?lines.length+1:edit+1}`,description:$('#ans-line-description').value.trim(),moves:[...moves],annotations:{...(edit>=0?lines[edit].annotations:{})}};if(edit<0)lines.push(v);else lines[edit]=v;reset();list();msg('Variation added. Save all answers to apply changes.');};
-  $('#ans-commit').onclick=async()=>{if(moves.length)return msg('Save the current variation or clear it first.');const b=$('#ans-commit');b.disabled=true;const description=$('#ans-description').value.trim();const value=(lines.length||description)?JSON.stringify({kind:'board-answers-v1',description,lines}):null;const {error}=await sb.from('exercises').update({teacher_answer:value}).eq('id',ex.id);b.disabled=false;if(error)return msg('Could not save: '+error.message);ex.teacher_answer=value;msg('Answers saved.');};
+  $('#ans-commit').onclick=async()=>{if(moves.length)return msg('Save the current variation or clear it first.');const b=$('#ans-commit');b.disabled=true;const description=$('#ans-description').value.trim();const value=(lines.length||description)?JSON.stringify({kind:'board-answers-v1',description,lines}):null;const {error}=await sb.from('exercises').update({teacher_answer:value}).eq('id',ex.id);b.disabled=false;if(error)return msg('Could not save: '+error.message);ex.teacher_answer=value;msg('Answers saved.');returnToTeacherExercises();};
   list();go(0);
 }
 
