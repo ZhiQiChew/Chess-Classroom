@@ -569,27 +569,10 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
 const FREE_SECTIONS = ['middlegame', 'checkmate'];
 
 function attemptChoice(ex, name, userId) {
-  app.innerHTML = `<p><button id="back">← Back</button></p><h2>${esc(ex.title)}</h2><p>How do you want to attempt this?</p><p><button id="at-engine">Play vs engine</button> <button id="at-self">Play both sides</button></p>${ex.teacher_answer ? '<section class="attempt-answer"><button type="button" id="check-answer">Check answer</button><div id="attempt-answer-content" hidden></div></section>' : ''}`;
+  app.innerHTML = `<p><button id="back">← Back</button></p><h2>${esc(ex.title)}</h2><p>How do you want to attempt this?</p><p><button id="at-engine">Play vs engine</button> <button id="at-self">Play both sides</button></p>`;
   $('#back').onclick = returnToStudent;
   $('#at-engine').onclick = () => engineSetup(ex, name, userId);
   $('#at-self').onclick = () => play(ex, name, 'self', 4, userId, []);
-  const check = $('#check-answer');
-  if (check) check.onclick = () => {
-    const panel = $('#attempt-answer-content');
-    if (!panel.hidden) { panel.hidden = true; check.textContent = 'Check answer'; return; }
-    panel.hidden = false; check.textContent = 'Hide answer'; panel.innerHTML = '';
-    const raw = ex.teacher_answer, answers = readAnswer(raw), description = answerDescription(raw);
-    if (description) { const p = document.createElement('p'); p.textContent = description; panel.append(p); }
-    if (typeof answers === 'string') { panel.append(document.createTextNode(answers)); return; }
-    (answers || []).forEach((v, i) => {
-      const title = document.createElement('h4'); title.textContent = v.name || `Answer ${i + 1}`; panel.append(title);
-      if (v.description) { const p = document.createElement('p'); p.textContent = v.description; panel.append(p); }
-      numbered(ex.fen, v.moves || []).forEach(m => {
-        const p = document.createElement('p'); const mark = v.annotations?.[String(m.idx - 1)];
-        p.textContent = `${m.prefix || ''} ${m.san}${mark?.glyph ? ' ' + mark.glyph : ''}${mark?.comment ? ' — ' + mark.comment : ''}`; panel.append(p);
-      });
-    });
-  };
 }
 
 function play(ex, name, mode, skill, userId, savedVariations = []) {
@@ -611,6 +594,8 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   const used = () => Math.ceil(history.length / 2);
   const atLimit = () => limit !== null && Math.floor(history.length / 2) >= limit;
   const limitText = `Move limit reached (${limit} moves). Use Take Back to undo your last move, or Retry to start over.`;
+  const hasAnswer = free && !!ex.teacher_answer;
+  let answerOpen = false;
   let busy = false, ply = 0, autoTimer = null;
   // Keep each actual board move so Take Back can restore a complete turn.
   const history = [];
@@ -634,6 +619,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
           <button id="retry">Retry</button>
           ${!vsEngine && !free ? '<button id="hint" type="button">Hint</button>' : ''}
         </div>
+        ${hasAnswer ? '<button type="button" id="check-answer" class="check-answer">Check answer</button><section id="answer-panel" class="answer-panel" hidden></section>' : ''}
         <p id="hint-msg" class="hint-message" aria-live="polite"></p>
       </aside>
     </div>`;
@@ -674,6 +660,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   };
   const updateButtons = () => {
     $('#takeback').disabled = busy || undoCount() === 0;
+    if (hasAnswer && !answerOpen) $('#check-answer').disabled = busy;
     if (limit) $('#move-count').textContent = `Moves used: ${Math.min(used(), limit)} of ${limit}`;
   };
 
@@ -715,6 +702,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
 
   let shown = null; // null = live position, otherwise number of moves shown
   function showAt(n) {
+    if (answerOpen) closeAnswer();
     n = Math.max(0, Math.min(history.length, n));
     if (n === history.length) {
       const m = history.at(-1)?.move;
@@ -774,6 +762,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   async function undoTurn(messageAfterUndo = null) {
     // Automatic rejection of an incorrect opening move must undo that move
     // even when the student is practising both colours.
+    if (answerOpen) closeAnswer();
     const count = messageAfterUndo ? 1 : undoCount();
     if (busy || count === 0 || history.length < count) return;
     if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
@@ -803,6 +792,69 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   }
 
   $('#takeback').onclick = () => { void undoTurn(); };
+
+  // Check answer: shows the teacher's answer line on the board, with its descriptions beside it.
+  const answerData = (() => {
+    if (!hasAnswer) return null;
+    const raw = ex.teacher_answer, found = readAnswer(raw);
+    if (typeof found === 'string') return { description: '', text: found, lines: [] };
+    let saved = {}; try { saved = JSON.parse(raw) || {}; } catch {}
+    const lines = found.map((v) => ({ ...v }));
+    if ((ex.solution || []).length && !lines.some((v) => v.name === 'Main line')) lines.unshift({ name: 'Main line', description: '', moves: [...ex.solution], annotations: saved.mainAnnotations || {} });
+    return { description: answerDescription(raw), text: '', lines };
+  })();
+  let aLine = 0, aPos = 0;
+  function showAnswerPosition() {
+    const line = answerData.lines[aLine];
+    const pos = new Chess(ex.fen);
+    let last;
+    for (let i = 0; i < aPos; i++) { try { const m = pos.move(line.moves[i]); last = [m.from, m.to]; } catch { aPos = i; break; } }
+    cg.set({ fen: pos.fen(), turnColor: colorName(pos.turn()), check: pos.isCheck(), lastMove: last, movable: { color: undefined, dests: new Map() } });
+  }
+  function renderAnswer() {
+    const panel = $('#answer-panel');
+    const line = answerData.lines[aLine];
+    let html = '';
+    if (answerData.description) html += `<p class="answer-description">${esc(answerData.description)}</p>`;
+    if (answerData.text) html += `<p class="answer-description">${esc(answerData.text)}</p>`;
+    if (answerData.lines.length > 1) html += `<div class="answer-lines">${answerData.lines.map((v, i) => `<button type="button" class="al ${i === aLine ? 'active' : ''}" data-i="${i}">${esc(v.name || `Answer ${i + 1}`)}</button>`).join(' ')}</div>`;
+    if (line) {
+      const mark = line.annotations?.[String(aPos - 1)];
+      html += `${answerData.lines.length > 1 ? '' : `<h4>${esc(line.name || 'Answer')}</h4>`}${line.description ? `<p>${esc(line.description)}</p>` : ''}
+        <div class="var-controls"><button type="button" id="pa-start" title="Start">⏮</button><button type="button" id="pa-prev" title="Back">◀</button><button type="button" id="pa-next" title="Forward">▶</button><button type="button" id="pa-end" title="End">⏭</button></div>
+        <div class="answer-moves">${numbered(ex.fen, line.moves || []).map((m) => `${m.prefix ? `<span class="mn">${m.prefix}</span>` : ''}<button type="button" class="vm ${m.idx === aPos ? 'active' : ''}" data-pos="${m.idx}">${esc(m.san)}</button>`).join('')}</div>
+        <p class="answer-note">${mark ? esc([mark.glyph, mark.comment].filter(Boolean).join('  ')) : ''}</p>`;
+    }
+    panel.innerHTML = html;
+    panel.querySelectorAll('.al').forEach((b) => { b.onclick = () => { aLine = Number(b.dataset.i); aPos = 0; showAnswerPosition(); renderAnswer(); }; });
+    const go = (p) => { aPos = Math.max(0, Math.min(line.moves.length, p)); showAnswerPosition(); renderAnswer(); };
+    if (line) {
+      $('#pa-start').onclick = () => go(0); $('#pa-prev').onclick = () => go(aPos - 1);
+      $('#pa-next').onclick = () => go(aPos + 1); $('#pa-end').onclick = () => go(line.moves.length);
+      panel.querySelectorAll('.vm').forEach((b) => { b.onclick = () => go(Number(b.dataset.pos)); });
+    }
+  }
+  function closeAnswer() {
+    if (!answerOpen) return;
+    answerOpen = false;
+    $('#answer-panel').hidden = true;
+    $('#check-answer').textContent = 'Check answer';
+    const m = history.at(-1)?.move;
+    sync(m ? [m.from, m.to] : undefined);
+    msg(atLimit() ? limitText : 'Back to your attempt.');
+  }
+  if (hasAnswer) $('#check-answer').onclick = () => {
+    if (answerOpen) return closeAnswer();
+    if (busy) return;
+    if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+    answerOpen = true;
+    $('#answer-panel').hidden = false;
+    $('#check-answer').textContent = 'Hide answer';
+    aLine = 0; aPos = 0;
+    if (answerData.lines.length) showAnswerPosition();
+    renderAnswer();
+    msg('Showing the answer. Press Hide answer to return to your attempt.');
+  };
 
   async function complete() {
     const { error } = await sb.from('exercise_completions').upsert({ user_id: userId, exercise_id: ex.id }, { onConflict: 'user_id,exercise_id', ignoreDuplicates: true });
