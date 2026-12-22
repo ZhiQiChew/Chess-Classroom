@@ -810,6 +810,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     let last;
     for (let i = 0; i < aPos; i++) { try { const m = pos.move(line.moves[i]); last = [m.from, m.to]; } catch { aPos = i; break; } }
     cg.set({ fen: pos.fen(), turnColor: colorName(pos.turn()), check: pos.isCheck(), lastMove: last, movable: { color: undefined, dests: new Map() } });
+    cg.setShapes(line.shapes?.[String(aPos)] || []);
   }
   const topAreas = () => [$('#pl-start').parentElement, $('#move-list').closest('.student-moves')];
   function renderAnswer() {
@@ -840,6 +841,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   function closeAnswer() {
     if (!answerOpen) return;
     answerOpen = false;
+    cg.setShapes([]);
     $('#answer-panel').hidden = true;
     $('#answer-top').hidden = true;
     topAreas().forEach((el) => { if (el) el.style.display = ''; });
@@ -1785,7 +1787,7 @@ async function answerEditor(ex) {
   let lines = Array.isArray(old) ? old.map(v => ({name:v.name, description:v.description || '', moves:[...v.moves], annotations:{...(v.annotations || {})}})) : [];
   const { data: importedBranches } = await sb.from('variations').select('name,moves').eq('exercise_id', ex.id).order('created_at');
   (importedBranches || []).forEach(v => { if (!lines.some(x => JSON.stringify(x.moves) === JSON.stringify(v.moves || []))) lines.push({ name: v.name || 'Variation', description: '', moves: [...(v.moves || [])], annotations: {} }); });
-  let moves = [], pos = 0, edit = -1, ch = new Chess(ex.fen), draft = {}; // draft = move comments of a line not saved yet
+  let moves = [], pos = 0, edit = -1, ch = new Chess(ex.fen), draft = {}, drawShapes = {}; // drawShapes = arrows/circles of a line not saved yet, by position // draft = move comments of a line not saved yet
   app.innerHTML = `<button id="ans-back">← Back to exercises</button><h2>${esc(ex.title)} — answer editor</h2>
     <div class="student-game-layout"><div class="board-wrap"><div id="ans-board" class="board"></div></div>
     <aside class="student-game-sidebar"><p>Play both sides on the board. Save each line separately.</p>
@@ -1794,14 +1796,17 @@ async function answerEditor(ex) {
     <label>2. Variation name (the tab students click) <input id="ans-name" placeholder="Optional"></label>
     <label>3. Description of this variation — shown when students view this line<textarea id="ans-line-description" rows="3" placeholder="Explain this variation"></textarea></label>
     <label>4. Comment on the selected move — shown when students reach that move<textarea id="ans-move-comment" rows="3" placeholder="Select a move, then add its explanation"></textarea></label>
-    <button id="ans-save">Save variation</button><button id="ans-new">New / clear board</button>
+    <button id="ans-save">Save variation</button><button id="ans-new">New / clear board</button><button id="ans-clear-draw" type="button">Clear drawings on this position</button>
     <p id="ans-msg" role="status"></p><h3>Answer variations</h3><div id="ans-list"></div>
     <button id="ans-commit">Save all answers</button></aside></div>`;
   $('#ans-description').value = answerDescription(ex.teacher_answer) || (typeof old === 'string' ? old : '');
   const msg = t => { $('#ans-msg').textContent = t; };
-  const cg = Chessground($('#ans-board'), {fen:ex.fen, orientation:ex.board_orientation || ex.student_color || 'white', movable:{free:false, events:{after:(from,to)=>onMove(from,to)}}});
+  const cg = Chessground($('#ans-board'), {fen:ex.fen, orientation:ex.board_orientation || ex.student_color || 'white', movable:{free:false, events:{after:(from,to)=>onMove(from,to)}},
+    drawable:{onChange:(shapes)=>{if(!shapes.length)return;shapesOf()[pos]=shapes.map(({orig,dest,brush})=>dest?{orig,dest,brush}:{orig,brush});msg('Drawing noted for this position. Save variation, then Save all answers.');}}});
+  const shapesOf = () => edit >= 0 ? (lines[edit].shapes = lines[edit].shapes || {}) : drawShapes;
   function show(last) {
     cg.set({fen:ch.fen(), turnColor:colorName(ch.turn()), check:ch.isCheck(), lastMove:last, movable:{color:ch.isGameOver()?undefined:colorName(ch.turn()),dests:ch.isGameOver()?new Map():dests(ch)}});
+    cg.setShapes(shapesOf()[pos] || []);
     $('#ans-moves').innerHTML = numbered(ex.fen,moves).map(m=>`<button class="vm ${m.idx===pos?'active':''}" data-pos="${m.idx}">${esc((m.prefix||'')+' '+m.san)}</button>`).join('');
     $('#ans-moves').querySelectorAll('button').forEach(b=>b.onclick=()=>go(Number(b.dataset.pos)));
   }
@@ -1816,10 +1821,10 @@ async function answerEditor(ex) {
     let promotion;
     if(ch.get(from)?.type==='p' && /[18]$/.test(to)) { promotion=(prompt('Promote to q, r, b or n?', 'q')||'q').toLowerCase(); if(!['q','r','b','n'].includes(promotion)){go(pos);return;} }
     let m; try{m=ch.move({from,to,promotion});}catch{go(pos);return;}
-    if(moves[pos]===m.san) pos++; else {moves=moves.slice(0,pos);moves.push(m.san);pos=moves.length;}
+    if(moves[pos]===m.san) pos++; else {const old=pos;moves=moves.slice(0,pos);moves.push(m.san);pos=moves.length;const sh=shapesOf();Object.keys(sh).forEach(k=>{if(Number(k)>old)delete sh[k];});}
     show([from,to]);
   }
-  function reset(){moves=[];edit=-1;draft={};$('#ans-name').value='';$('#ans-line-description').value='';$('#ans-move-comment').value='';go(0);}
+  function reset(){moves=[];edit=-1;draft={};drawShapes={};$('#ans-name').value='';$('#ans-line-description').value='';$('#ans-move-comment').value='';go(0);}
   function list(){
     const box=$('#ans-list'); box.innerHTML='';
     lines.forEach((v,i)=>{const r=document.createElement('div');r.textContent=(v.name||`Answer ${i+1}`)+' ';
@@ -1833,7 +1838,8 @@ async function answerEditor(ex) {
   // While editing a saved line, its name and description update as soon as the box is left.
   $('#ans-line-description').onchange=()=>{if(edit>=0){lines[edit].description=$('#ans-line-description').value.trim();msg('Variation description updated. Save all answers to apply changes.');}};
   $('#ans-name').onchange=()=>{if(edit>=0){lines[edit].name=$('#ans-name').value.trim()||lines[edit].name;list();msg('Variation name updated. Save all answers to apply changes.');}};
-  function saveVariation(){const v={name:$('#ans-name').value.trim()||`Answer ${edit<0?lines.length+1:edit+1}`,description:$('#ans-line-description').value.trim(),moves:[...moves],annotations:{...(edit>=0?lines[edit].annotations:draft)}};if(edit<0)lines.push(v);else lines[edit]=v;reset();list();}
+  function saveVariation(){const v={name:$('#ans-name').value.trim()||`Answer ${edit<0?lines.length+1:edit+1}`,description:$('#ans-line-description').value.trim(),moves:[...moves],annotations:{...(edit>=0?lines[edit].annotations:draft)},shapes:{...(edit>=0?lines[edit].shapes:drawShapes)}};if(edit<0)lines.push(v);else lines[edit]=v;reset();list();}
+  $('#ans-clear-draw').onclick=()=>{delete shapesOf()[pos];cg.setShapes([]);msg('Drawings cleared on this position. Save variation, then Save all answers.');};
   $('#ans-save').onclick=()=>{if(!moves.length)return msg('Play at least one move first.');saveVariation();msg('Variation added. Save all answers to apply changes.');};
   $('#ans-commit').onclick=async()=>{if(moves.length)saveVariation();const b=$('#ans-commit');b.disabled=true;const description=$('#ans-description').value.trim();const value=(lines.length||description)?JSON.stringify({kind:'board-answers-v1',description,lines}):null;const {error}=await sb.from('exercises').update({teacher_answer:value}).eq('id',ex.id);b.disabled=false;if(error)return msg('Could not save: '+error.message);ex.teacher_answer=value;msg('Answers saved.');returnToTeacherExercises();};
   list();go(0);
