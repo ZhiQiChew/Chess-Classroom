@@ -649,3 +649,17 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .answer-panel .answer-lines { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .answer-panel .al.active { font-weight: 700; }
 .answer-panel .answer-note { min-height: 1.4em; font-style: italic; }
+
+/* v70: board coordinates: black, larger, lowercase letters */
+.cg-wrap coords,
+.cg-wrap coords coord {
+  color: #000 !important;
+  opacity: 1 !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  text-transform: lowercase !important;
+}
+.board.small .cg-wrap coords,
+.board.small .cg-wrap coords coord,
+.board.small.cg-wrap coords,
+.board.small.cg-wrap coords coord { font-size: 12px !important; }
