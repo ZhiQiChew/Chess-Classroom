@@ -800,7 +800,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     if (typeof found === 'string') return { description: '', text: found, lines: [] };
     let saved = {}; try { saved = JSON.parse(raw) || {}; } catch {}
     const lines = found.map((v) => ({ ...v }));
-    if ((ex.solution || []).length && !lines.some((v) => v.name === 'Main line')) lines.unshift({ name: 'Main line', description: '', moves: [...ex.solution], annotations: saved.mainAnnotations || {} });
+    if ((ex.solution || []).length && !lines.length) lines.unshift({ name: 'Main line', description: '', moves: [...ex.solution], annotations: saved.mainAnnotations || {} });
     return { description: answerDescription(raw), text: '', lines };
   })();
   let aLine = 0, aPos = 0;
@@ -1783,7 +1783,6 @@ async function answerEditor(ex) {
   if (chan) { sb.removeChannel(chan); chan = null; }
   const old = readAnswer(ex.teacher_answer);
   let lines = Array.isArray(old) ? old.map(v => ({name:v.name, description:v.description || '', moves:[...v.moves], annotations:{...(v.annotations || {})}})) : [];
-  if (old && !Array.isArray(old) && old.kind === 'board-answers-v1' && (ex.solution || []).length && !lines.some(v => v.name === 'Main line')) lines.unshift({ name: 'Main line', description: '', moves: [...(ex.solution || [])], annotations: { ...(old.mainAnnotations || {}) } });
   const { data: importedBranches } = await sb.from('variations').select('name,moves').eq('exercise_id', ex.id).order('created_at');
   (importedBranches || []).forEach(v => { if (!lines.some(x => JSON.stringify(x.moves) === JSON.stringify(v.moves || []))) lines.push({ name: v.name || 'Variation', description: '', moves: [...(v.moves || [])], annotations: {} }); });
   let moves = [], pos = 0, edit = -1, ch = new Chess(ex.fen), draft = {}; // draft = move comments of a line not saved yet
