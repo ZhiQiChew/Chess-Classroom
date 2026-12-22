@@ -314,7 +314,15 @@ async function student() {
           if (!ex.teacher_answer) return alert('No answer has been provided for this exercise yet.');
           const panel = row.querySelector('.student-answer');
           if (panel) { panel.remove(); return; }
-          const p = document.createElement('p'); p.className = 'student-answer'; p.textContent = ex.teacher_answer; row.append(p);
+          const answers = readAnswer(ex.teacher_answer);
+          const area = document.createElement('div'); area.className = 'student-answer';
+          if (typeof answers === 'string') { area.textContent = answers; row.append(area); return; }
+          answers.forEach((v, i) => {
+            const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = v.name || `Answer ${i+1}`;
+            const moves = document.createElement('p'); moves.textContent = numbered(ex.fen, v.moves).map(m => `${m.prefix || ''} ${m.san}`).join(' ');
+            btn.onclick = () => { moves.hidden = !moves.hidden; }; area.append(btn, moves);
+          });
+          row.append(area);
         };
         row.append(answer);
       }
@@ -1515,15 +1523,7 @@ async function listExercises() {
       };
       if (FREE_SECTIONS.includes(section)) {
         const answer = document.createElement('button'); answer.type = 'button'; answer.textContent = 'Edit answer';
-        answer.onclick = async () => {
-          const value = prompt('Answer shown to students (leave blank to remove):', ex.teacher_answer || '');
-          if (value === null) return;
-          answer.disabled = true;
-          const {error} = await sb.from('exercises').update({teacher_answer:value.trim() || null}).eq('id',ex.id);
-          answer.disabled = false;
-          if (error) return alert('Could not save answer: ' + error.message);
-          ex.teacher_answer = value.trim();
-        };
+        answer.onclick = () => answerEditor(ex);
         row.append(answer);
       }
       // Keep selection in its own narrow column and group the exercise controls.
@@ -1656,6 +1656,59 @@ async function results(ex) {
       draw(); if (p.new.student === watchedStudent) follow();
     })
     .subscribe();
+}
+
+// Answers are separate from exercise solutions and student attempts.
+function readAnswer(raw) {
+  if (!raw) return [];
+  try { const v = JSON.parse(raw); if (v && v.kind === 'board-answers-v1' && Array.isArray(v.lines)) return v.lines; } catch {}
+  return raw;
+}
+async function answerEditor(ex) {
+  if (chan) { sb.removeChannel(chan); chan = null; }
+  const old = readAnswer(ex.teacher_answer);
+  let lines = Array.isArray(old) ? old.map(v => ({name:v.name, moves:[...v.moves]})) : [];
+  let moves = [], pos = 0, edit = -1, ch = new Chess(ex.fen);
+  app.innerHTML = `<button id="ans-back">← Back to exercises</button><h2>${esc(ex.title)} — answer editor</h2>
+    <div class="student-game-layout"><div class="board-wrap"><div id="ans-board" class="board"></div></div>
+    <aside class="student-game-sidebar"><p>Play both sides on the board. Save each line separately.</p>
+    <div id="ans-moves" class="var-moves"></div><div class="var-controls"><button id="ans-start">⏮</button><button id="ans-prev">◀</button><button id="ans-next">▶</button><button id="ans-end">⏭</button></div>
+    <label>Variation name <input id="ans-name" placeholder="Optional"></label>
+    <button id="ans-save">Save variation</button><button id="ans-new">New / clear board</button>
+    <p id="ans-msg" role="status"></p><h3>Answer variations</h3><div id="ans-list"></div>
+    <button id="ans-commit">Save all answers</button></aside></div>`;
+  const msg = t => { $('#ans-msg').textContent = t; };
+  const cg = Chessground($('#ans-board'), {fen:ex.fen, orientation:ex.board_orientation || ex.student_color || 'white', movable:{free:false, events:{after:(from,to)=>onMove(from,to)}}});
+  function show(last) {
+    cg.set({fen:ch.fen(), turnColor:colorName(ch.turn()), check:ch.isCheck(), lastMove:last, movable:{color:ch.isGameOver()?undefined:colorName(ch.turn()),dests:ch.isGameOver()?new Map():dests(ch)}});
+    $('#ans-moves').innerHTML = numbered(ex.fen,moves).map(m=>`<button class="vm ${m.idx===pos?'active':''}" data-pos="${m.idx}">${esc((m.prefix||'')+' '+m.san)}</button>`).join('');
+    $('#ans-moves').querySelectorAll('button').forEach(b=>b.onclick=()=>go(Number(b.dataset.pos)));
+  }
+  function go(p) {
+    pos=Math.max(0,Math.min(p,moves.length)); ch=new Chess(ex.fen); let last;
+    for(let i=0;i<pos;i++){try{const m=ch.move(moves[i]);last=[m.from,m.to];}catch{pos=i;break;}}
+    show(last);
+  }
+  function onMove(from,to) {
+    let promotion;
+    if(ch.get(from)?.type==='p' && /[18]$/.test(to)) { promotion=(prompt('Promote to q, r, b or n?', 'q')||'q').toLowerCase(); if(!['q','r','b','n'].includes(promotion)){go(pos);return;} }
+    let m; try{m=ch.move({from,to,promotion});}catch{go(pos);return;}
+    if(moves[pos]===m.san) pos++; else {moves=moves.slice(0,pos);moves.push(m.san);pos=moves.length;}
+    show([from,to]);
+  }
+  function reset(){moves=[];edit=-1;$('#ans-name').value='';go(0);}
+  function list(){
+    const box=$('#ans-list'); box.innerHTML='';
+    lines.forEach((v,i)=>{const r=document.createElement('div');r.textContent=(v.name||`Answer ${i+1}`)+' ';
+      const e=document.createElement('button');e.textContent='Edit';e.onclick=()=>{edit=i;moves=[...v.moves];$('#ans-name').value=v.name||'';go(0);msg('Editing variation.');};
+      const d=document.createElement('button');d.textContent='Remove';d.onclick=()=>{if(!confirm('Remove this answer variation?'))return;lines.splice(i,1);reset();list();msg('Save all answers to apply changes.');};r.append(e,d);box.append(r);});
+  }
+  $('#ans-back').onclick=()=>{if(confirm('Return to exercises? Unsaved answer changes will be lost.'))listExercises();};
+  $('#ans-start').onclick=()=>go(0);$('#ans-prev').onclick=()=>go(pos-1);$('#ans-next').onclick=()=>go(pos+1);$('#ans-end').onclick=()=>go(moves.length);
+  $('#ans-new').onclick=reset;
+  $('#ans-save').onclick=()=>{if(!moves.length)return msg('Play at least one move first.');const v={name:$('#ans-name').value.trim()||`Answer ${edit<0?lines.length+1:edit+1}`,moves:[...moves]};if(edit<0)lines.push(v);else lines[edit]=v;reset();list();msg('Variation added. Save all answers to apply changes.');};
+  $('#ans-commit').onclick=async()=>{if(moves.length)return msg('Save the current variation or clear it first.');const b=$('#ans-commit');b.disabled=true;const value=lines.length?JSON.stringify({kind:'board-answers-v1',lines}):null;const {error}=await sb.from('exercises').update({teacher_answer:value}).eq('id',ex.id);b.disabled=false;if(error)return msg('Could not save: '+error.message);ex.teacher_answer=value;msg('Answers saved.');};
+  list();go(0);
 }
 
 /* ---------------- Teacher: variation editor ---------------- */
