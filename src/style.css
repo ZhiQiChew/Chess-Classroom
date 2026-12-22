@@ -638,3 +638,7 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
   .teacher-exercise-controls { gap: 6px; }
   .teacher-exercise-controls select { max-width: 100%; }
 }
+
+/* Imported PGN annotations and move-by-move answer comments. */
+.study-annotation { white-space: pre-wrap; min-height: 1.4em; margin-top: .75rem; padding: .65rem .8rem; border-left: 3px solid var(--accent, #b58b35); background: var(--panel, rgba(127,127,127,.08)); border-radius: 4px; }
+.student-answer-line p { margin: .25rem 0; white-space: pre-wrap; }

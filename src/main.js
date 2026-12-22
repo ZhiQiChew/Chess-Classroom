@@ -316,11 +316,15 @@ async function student() {
           if (panel) { panel.remove(); return; }
           const answers = readAnswer(ex.teacher_answer);
           const area = document.createElement('div'); area.className = 'student-answer';
+          const description = answerDescription(ex.teacher_answer);
+          if (description) { const p = document.createElement('p'); p.style.whiteSpace = 'pre-wrap'; p.textContent = description; area.append(p); }
           if (typeof answers === 'string') { area.textContent = answers; row.append(area); return; }
           answers.forEach((v, i) => {
             const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = v.name || `Answer ${i+1}`;
-            const moves = document.createElement('p'); moves.textContent = numbered(ex.fen, v.moves).map(m => `${m.prefix || ''} ${m.san}`).join(' ');
+            const moves = document.createElement('div'); moves.className = 'student-answer-line';
+            numbered(ex.fen, v.moves).forEach(m => { const item = document.createElement('p'); const mark = v.annotations?.[String(m.idx)]; item.textContent = `${m.prefix || ''} ${m.san}${mark?.glyph ? ' ' + mark.glyph : ''}${mark?.comment ? ' — ' + mark.comment : ''}`; moves.append(item); });
             btn.onclick = () => { moves.hidden = !moves.hidden; }; area.append(btn, moves);
+            if (v.description) { const p = document.createElement('p'); p.style.whiteSpace = 'pre-wrap'; p.textContent = v.description; area.append(p); }
           });
           row.append(area);
         };
@@ -523,7 +527,7 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
       <aside class="student-game-sidebar">
         <div id="line-chooser" class="line-chooser"></div>
         <div class="var-controls"><button type="button" id="vstart" title="Start">⏮</button><button type="button" id="vprev" title="Back">◀</button><button type="button" id="vnext" title="Forward">▶</button><button type="button" id="vend" title="End">⏭</button></div>
-        <div id="vmoves" class="var-moves"></div>
+        <div id="vmoves" class="var-moves"></div><div id="study-annotation" class="study-annotation" aria-live="polite"></div>
         <button type="button" id="vplay">Practise this line</button>
       </aside>
     </div>`;
@@ -532,6 +536,10 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
     const box = $('#vmoves');
     box.innerHTML = numbered(ex.fen, current.moves).map((m) => `${m.prefix ? `<span class="mn">${m.prefix}</span>` : ''}<button type="button" class="vm ${m.idx === pos ? 'active' : ''}" data-pos="${m.idx}">${esc(m.san)}</button>`).join('');
     box.querySelectorAll('.vm').forEach((b) => { b.onclick = () => go(Number(b.dataset.pos)); });
+    const saved = (() => { try { return JSON.parse(ex.teacher_answer || '{}'); } catch { return {}; } })();
+    const marks = currentIdx === 0 ? (saved.mainAnnotations || {}) : ((vars[currentIdx - 1] || {}).annotations || {});
+    const mark = marks[String(pos - 1)];
+    $('#study-annotation').textContent = mark ? [mark.glyph, mark.comment].filter(Boolean).join('  ') : '';
   }
   function go(p) {
     pos = Math.max(0, Math.min(current.moves.length, p));
@@ -925,6 +933,35 @@ function teacherLogin() {
   };
 }
 
+// Extract comments and NAG glyphs attached to moves on the PGN main line.
+// Parenthesised branches are skipped here; their moves are still imported by parseChapter.
+function parseMainAnnotations(pgn, fen) {
+  let text = pgn.split('\n').filter(l => !/^\s*\[/.test(l)).join('\n');
+  let depth = 0, main = '';
+  for (const ch of text) { if (ch === '(') { depth++; continue; } if (ch === ')') { depth = Math.max(0, depth - 1); continue; } if (!depth) main += ch; }
+  const tokens = main.match(/\{[^}]*\}|;[^\n]*|\$\d+|[!?]+|[^\s]+/g) || [];
+  const annotations = {};
+  const chess = new Chess(fen);
+  let ply = 0, last = -1;
+  const glyphs = {'$1':'!','$2':'?','$3':'!!','$4':'??','$5':'!?','$6':'?!'};
+  for (let token of tokens) {
+    if (token.startsWith('{') || token.startsWith(';')) {
+      const comment = token.startsWith('{') ? token.slice(1, -1).trim() : token.slice(1).trim();
+      if (last >= 0 && comment) annotations[last] = { ...(annotations[last] || {}), comment: [annotations[last]?.comment, comment].filter(Boolean).join('\n') };
+      continue;
+    }
+    if (token.startsWith('$') || /^[!?]+$/.test(token)) {
+      if (last >= 0) annotations[last] = { ...(annotations[last] || {}), glyph: glyphs[token] || token };
+      continue;
+    }
+    if (/^(1-0|0-1|1\/2-1\/2|\*)$/.test(token) || /^\d+\.(\.\.)?$/.test(token) || /^\[/.test(token)) continue;
+    token = token.replace(/^\d+\.(\.\.)?/, '').replace(/[!?]+$/, '');
+    if (!token || token === '...') continue;
+    try { chess.move(token); last = ply; ply++; } catch { /* Ignore non-move tokens. */ }
+  }
+  return annotations;
+}
+
 // Reads one PGN chapter: starting position, main line and every variation
 // (including nested ones). Each variation is returned as a full move list from
 // the starting position, so students can practise it like any other line.
@@ -986,7 +1023,7 @@ function parseChapter(pgn) {
   const orientationTag = Object.entries(tags).find(([k]) => /^(orientation|boardorientation)$/i.test(k))?.[1]?.toLowerCase();
   const student_color = fen.split(' ')[1] === 'b' ? 'black' : 'white';
   const orientation = ['white', 'black'].includes(orientationTag) ? orientationTag : student_color;
-  return { title: tags.ChapterName || tags.Event || 'Chapter', fen, student_color, orientation, solution: mainN, variations };
+  return { title: tags.ChapterName || tags.Event || 'Chapter', fen, student_color, orientation, solution: mainN, variations, annotations: parseMainAnnotations(pgn, fen) };
 }
 
 let chan;
@@ -1229,7 +1266,7 @@ async function teacher() {
       const subsection = $('#exercise-subsection').value;
       const extra = { section, subsection_id: subsection || null };
       const names = await chapterNames(section, subsection, parsed.map(c => c.title));
-      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, orientation, ...row }, i) => ({ ...row, ...names[i], board_orientation: orientation, ...extra })));
+      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, orientation, annotations, ...row }, i) => ({ ...row, teacher_answer: JSON.stringify({ kind: 'board-answers-v1', description: '', mainAnnotations: annotations || {}, lines: [] }), ...names[i], board_orientation: orientation, ...extra })));
       if (error) throw error;
       const varRows = parsed.flatMap((c) => c.variations.map((v) => ({ exercise_id: c.id, name: v.name, moves: v.moves })));
       let note = '';
@@ -1659,6 +1696,9 @@ async function results(ex) {
 }
 
 // Answers are separate from exercise solutions and student attempts.
+function answerDescription(raw) {
+  try { const v = JSON.parse(raw); return v?.kind === 'board-answers-v1' ? (v.description || '') : ''; } catch { return ''; }
+}
 function readAnswer(raw) {
   if (!raw) return [];
   try { const v = JSON.parse(raw); if (v && v.kind === 'board-answers-v1' && Array.isArray(v.lines)) return v.lines; } catch {}
@@ -1667,16 +1707,23 @@ function readAnswer(raw) {
 async function answerEditor(ex) {
   if (chan) { sb.removeChannel(chan); chan = null; }
   const old = readAnswer(ex.teacher_answer);
-  let lines = Array.isArray(old) ? old.map(v => ({name:v.name, moves:[...v.moves]})) : [];
+  let lines = Array.isArray(old) ? old.map(v => ({name:v.name, description:v.description || '', moves:[...v.moves], annotations:{...(v.annotations || {})}})) : [];
+  if (old && !Array.isArray(old) && old.kind === 'board-answers-v1' && (ex.solution || []).length && !lines.some(v => v.name === 'Main line')) lines.unshift({ name: 'Main line', description: '', moves: [...(ex.solution || [])], annotations: { ...(old.mainAnnotations || {}) } });
+  const { data: importedBranches } = await sb.from('variations').select('name,moves').eq('exercise_id', ex.id).order('created_at');
+  (importedBranches || []).forEach(v => { if (!lines.some(x => JSON.stringify(x.moves) === JSON.stringify(v.moves || []))) lines.push({ name: v.name || 'Variation', description: '', moves: [...(v.moves || [])], annotations: {} }); });
   let moves = [], pos = 0, edit = -1, ch = new Chess(ex.fen);
   app.innerHTML = `<button id="ans-back">← Back to exercises</button><h2>${esc(ex.title)} — answer editor</h2>
     <div class="student-game-layout"><div class="board-wrap"><div id="ans-board" class="board"></div></div>
     <aside class="student-game-sidebar"><p>Play both sides on the board. Save each line separately.</p>
     <div id="ans-moves" class="var-moves"></div><div class="var-controls"><button id="ans-start">⏮</button><button id="ans-prev">◀</button><button id="ans-next">▶</button><button id="ans-end">⏭</button></div>
+    <label>Answer description (shown to students)<textarea id="ans-description" rows="4" placeholder="Explain the answer to the student"></textarea></label>
     <label>Variation name <input id="ans-name" placeholder="Optional"></label>
+    <label>Variation description (optional)<textarea id="ans-line-description" rows="3" placeholder="Explain this variation"></textarea></label>
+    <label>Comment for selected move<textarea id="ans-move-comment" rows="3" placeholder="Select a move, then add its explanation"></textarea></label>
     <button id="ans-save">Save variation</button><button id="ans-new">New / clear board</button>
     <p id="ans-msg" role="status"></p><h3>Answer variations</h3><div id="ans-list"></div>
     <button id="ans-commit">Save all answers</button></aside></div>`;
+  $('#ans-description').value = answerDescription(ex.teacher_answer) || (typeof old === 'string' ? old : '');
   const msg = t => { $('#ans-msg').textContent = t; };
   const cg = Chessground($('#ans-board'), {fen:ex.fen, orientation:ex.board_orientation || ex.student_color || 'white', movable:{free:false, events:{after:(from,to)=>onMove(from,to)}}});
   function show(last) {
@@ -1688,6 +1735,8 @@ async function answerEditor(ex) {
     pos=Math.max(0,Math.min(p,moves.length)); ch=new Chess(ex.fen); let last;
     for(let i=0;i<pos;i++){try{const m=ch.move(moves[i]);last=[m.from,m.to];}catch{pos=i;break;}}
     show(last);
+    const current = edit >= 0 ? lines[edit] : null;
+    $('#ans-move-comment').value = current?.annotations?.[String(pos - 1)]?.comment || '';
   }
   function onMove(from,to) {
     let promotion;
@@ -1696,18 +1745,19 @@ async function answerEditor(ex) {
     if(moves[pos]===m.san) pos++; else {moves=moves.slice(0,pos);moves.push(m.san);pos=moves.length;}
     show([from,to]);
   }
-  function reset(){moves=[];edit=-1;$('#ans-name').value='';go(0);}
+  function reset(){moves=[];edit=-1;$('#ans-name').value='';$('#ans-line-description').value='';$('#ans-move-comment').value='';go(0);}
   function list(){
     const box=$('#ans-list'); box.innerHTML='';
     lines.forEach((v,i)=>{const r=document.createElement('div');r.textContent=(v.name||`Answer ${i+1}`)+' ';
-      const e=document.createElement('button');e.textContent='Edit';e.onclick=()=>{edit=i;moves=[...v.moves];$('#ans-name').value=v.name||'';go(0);msg('Editing variation.');};
+      const e=document.createElement('button');e.textContent='Edit';e.onclick=()=>{edit=i;moves=[...v.moves];$('#ans-name').value=v.name||'';$('#ans-line-description').value=v.description||'';go(0);msg('Editing variation.');};
       const d=document.createElement('button');d.textContent='Remove';d.onclick=()=>{if(!confirm('Remove this answer variation?'))return;lines.splice(i,1);reset();list();msg('Save all answers to apply changes.');};r.append(e,d);box.append(r);});
   }
   $('#ans-back').onclick=()=>{if(confirm('Return to exercises? Unsaved answer changes will be lost.'))listExercises();};
   $('#ans-start').onclick=()=>go(0);$('#ans-prev').onclick=()=>go(pos-1);$('#ans-next').onclick=()=>go(pos+1);$('#ans-end').onclick=()=>go(moves.length);
   $('#ans-new').onclick=reset;
-  $('#ans-save').onclick=()=>{if(!moves.length)return msg('Play at least one move first.');const v={name:$('#ans-name').value.trim()||`Answer ${edit<0?lines.length+1:edit+1}`,moves:[...moves]};if(edit<0)lines.push(v);else lines[edit]=v;reset();list();msg('Variation added. Save all answers to apply changes.');};
-  $('#ans-commit').onclick=async()=>{if(moves.length)return msg('Save the current variation or clear it first.');const b=$('#ans-commit');b.disabled=true;const value=lines.length?JSON.stringify({kind:'board-answers-v1',lines}):null;const {error}=await sb.from('exercises').update({teacher_answer:value}).eq('id',ex.id);b.disabled=false;if(error)return msg('Could not save: '+error.message);ex.teacher_answer=value;msg('Answers saved.');};
+  $('#ans-move-comment').onchange=()=>{if(edit<0)return msg('Save this line first, then edit comments on its moves.');const comment=$('#ans-move-comment').value.trim();const marks={...(lines[edit].annotations||{})};if(comment)marks[String(pos-1)]={...(marks[String(pos-1)]||{}),comment};else delete marks[String(pos-1)];lines[edit].annotations=marks;msg('Move comment updated. Save all answers to apply changes.');};
+  $('#ans-save').onclick=()=>{if(!moves.length)return msg('Play at least one move first.');const v={name:$('#ans-name').value.trim()||`Answer ${edit<0?lines.length+1:edit+1}`,description:$('#ans-line-description').value.trim(),moves:[...moves],annotations:{...(edit>=0?lines[edit].annotations:{})}};if(edit<0)lines.push(v);else lines[edit]=v;reset();list();msg('Variation added. Save all answers to apply changes.');};
+  $('#ans-commit').onclick=async()=>{if(moves.length)return msg('Save the current variation or clear it first.');const b=$('#ans-commit');b.disabled=true;const description=$('#ans-description').value.trim();const value=(lines.length||description)?JSON.stringify({kind:'board-answers-v1',description,lines}):null;const {error}=await sb.from('exercises').update({teacher_answer:value}).eq('id',ex.id);b.disabled=false;if(error)return msg('Could not save: '+error.message);ex.teacher_answer=value;msg('Answers saved.');};
   list();go(0);
 }
 
