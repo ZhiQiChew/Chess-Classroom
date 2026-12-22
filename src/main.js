@@ -1784,21 +1784,23 @@ function readAnswer(raw) {
 async function answerEditor(ex) {
   if (chan) { sb.removeChannel(chan); chan = null; }
   const old = readAnswer(ex.teacher_answer);
-  let lines = Array.isArray(old) ? old.map(v => ({name:v.name, description:v.description || '', moves:[...v.moves], annotations:{...(v.annotations || {})}})) : [];
+  let lines = Array.isArray(old) ? old.map(v => ({name:v.name, description:v.description || '', moves:[...v.moves], annotations:{...(v.annotations || {})}, shapes:{...(v.shapes || {})}})) : [];
   const { data: importedBranches } = await sb.from('variations').select('name,moves').eq('exercise_id', ex.id).order('created_at');
-  (importedBranches || []).forEach(v => { if (!lines.some(x => JSON.stringify(x.moves) === JSON.stringify(v.moves || []))) lines.push({ name: v.name || 'Variation', description: '', moves: [...(v.moves || [])], annotations: {} }); });
+  (importedBranches || []).forEach(v => { if (!lines.some(x => JSON.stringify(x.moves) === JSON.stringify(v.moves || []))) lines.push({ name: v.name || 'Variation', description: '', moves: [...(v.moves || [])], annotations: {}, shapes: {} }); });
   let moves = [], pos = 0, edit = -1, ch = new Chess(ex.fen), draft = {}, drawShapes = {}; // drawShapes = arrows/circles of a line not saved yet, by position // draft = move comments of a line not saved yet
   app.innerHTML = `<button id="ans-back">← Back to exercises</button><h2>${esc(ex.title)} — answer editor</h2>
-    <div class="student-game-layout"><div class="board-wrap"><div id="ans-board" class="board"></div></div>
-    <aside class="student-game-sidebar"><p>Play both sides on the board. Save each line separately.</p>
+    <div class="student-game-layout answer-editor-layout"><div class="board-wrap"><div id="ans-board" class="board"></div></div>
+    <aside class="student-game-sidebar answer-editor-middle"><p>Play both sides on the board. Save each line separately.</p>
     <div id="ans-moves" class="var-moves"></div><div class="var-controls"><button id="ans-start">⏮</button><button id="ans-prev">◀</button><button id="ans-next">▶</button><button id="ans-end">⏭</button></div>
+    <button id="ans-save">Save variation</button><button id="ans-new">New / clear board</button><button id="ans-clear-draw" type="button">Clear drawings on this position</button>
+    <p id="ans-msg" role="status"></p><h3>Answer variations</h3><div id="ans-list"></div>
+    <button id="ans-commit">Save all answers</button></aside>
+    <aside class="student-game-sidebar answer-editor-descriptions">
     <label>1. Overall answer description — shown to students above the answer<textarea id="ans-description" rows="4" placeholder="Explain the answer to the student"></textarea></label>
     <label>2. Variation name (the tab students click) <input id="ans-name" placeholder="Optional"></label>
     <label>3. Description of this variation — shown when students view this line<textarea id="ans-line-description" rows="3" placeholder="Explain this variation"></textarea></label>
     <label>4. Comment on the selected move — shown when students reach that move<textarea id="ans-move-comment" rows="3" placeholder="Select a move, then add its explanation"></textarea></label>
-    <button id="ans-save">Save variation</button><button id="ans-new">New / clear board</button><button id="ans-clear-draw" type="button">Clear drawings on this position</button>
-    <p id="ans-msg" role="status"></p><h3>Answer variations</h3><div id="ans-list"></div>
-    <button id="ans-commit">Save all answers</button></aside></div>`;
+    </aside></div>`;
   $('#ans-description').value = answerDescription(ex.teacher_answer) || (typeof old === 'string' ? old : '');
   const msg = t => { $('#ans-msg').textContent = t; };
   const cg = Chessground($('#ans-board'), {fen:ex.fen, orientation:ex.board_orientation || ex.student_color || 'white', movable:{free:false, events:{after:(from,to)=>onMove(from,to)}},

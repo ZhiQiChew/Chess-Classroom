@@ -663,3 +663,14 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .board.small .cg-wrap coords coord,
 .board.small.cg-wrap coords,
 .board.small.cg-wrap coords coord { font-size: 12px !important; }
+
+/* v72: answer editor in three columns: board | moves and buttons | descriptions */
+.answer-editor-layout { grid-template-columns: minmax(0, 520px) minmax(220px, 280px) minmax(240px, 1fr); max-width: 1200px; }
+.answer-editor-descriptions textarea, .answer-editor-descriptions input { width: 100%; box-sizing: border-box; }
+@media (max-width: 1100px) {
+  .answer-editor-layout { grid-template-columns: minmax(0, 520px) minmax(220px, 1fr); max-width: 920px; }
+  .answer-editor-descriptions { grid-column: 1 / -1; }
+}
+@media (max-width: 720px) {
+  .answer-editor-layout { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+}
