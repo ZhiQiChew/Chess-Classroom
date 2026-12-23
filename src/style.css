@@ -678,3 +678,5 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 /* v73: bulk selection tools */
 .bulk-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
 .sel-att, .vsel { width: 18px; height: 18px; vertical-align: middle; }
+
+.just-edited { outline: 3px solid #7fb685; outline-offset: 2px; transition: outline-color .4s; }

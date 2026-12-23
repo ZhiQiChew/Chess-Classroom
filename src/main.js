@@ -120,14 +120,23 @@ let teacherActiveTab = 'classes';
 let teacherScrollY = 0;
 function rememberStudentLocation() { studentScrollY = window.scrollY; }
 async function returnToStudent() { await student(); requestAnimationFrame(() => window.scrollTo(0, studentScrollY)); }
-function rememberTeacherLocation() {
+let teacherReturnExerciseId = null;
+function rememberTeacherLocation(exerciseId = null) {
+  teacherReturnExerciseId = exerciseId;
   teacherScrollY = window.scrollY;
   teacherActiveTab = document.querySelector('[data-teacher-tab].active')?.dataset.teacherTab || teacherActiveTab;
 }
 async function returnToTeacherExercises() {
   teacherActiveTab = 'exercises';
   await teacher();
-  requestAnimationFrame(() => window.scrollTo(0, teacherScrollY));
+  // The exercise list loads after the page is drawn, so wait for the row before scrolling to it.
+  const id = teacherReturnExerciseId;
+  let tries = 0;
+  const timer = setInterval(() => {
+    const row = id ? [...document.querySelectorAll('[data-exercise-id]')].find((r) => r.dataset.exerciseId === id) : null;
+    if (row) { clearInterval(timer); row.scrollIntoView({ block: 'center' }); row.classList.add('just-edited'); setTimeout(() => row.classList.remove('just-edited'), 2500); }
+    else if (++tries > 30) { clearInterval(timer); window.scrollTo(0, teacherScrollY); }
+  }, 100);
 }
 
 function renderRoute() {
@@ -1580,6 +1589,7 @@ async function listExercises() {
     items.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row teacher-row';
+      row.dataset.exerciseId = ex.id;
       row.innerHTML = `<b>${esc(ex.title)}</b><select class="exercise-section-select" aria-label="Location of ${esc(ex.title)}">${places}</select><select class="exercise-side-select" aria-label="Student plays as for ${esc(ex.title)}"><option value="white">Student: White</option><option value="black">Student: Black</option></select><select class="exercise-orientation-select" aria-label="Board orientation"><option value="white">Board: White</option><option value="black">Board: Black</option></select><button class="o">Attempts</button><button class="v">Variations</button><button class="edit-position">Edit position</button><button class="d">Delete</button>`;
       const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'bulk-check'; check.setAttribute('aria-label', 'Select ' + ex.title); row.prepend(check);
       check.onchange = () => { if (check.checked) selected.add(ex.id); else selected.delete(ex.id); sync(); };
@@ -1637,7 +1647,7 @@ async function listExercises() {
       };
       if (FREE_SECTIONS.includes(section)) {
         const answer = document.createElement('button'); answer.type = 'button'; answer.textContent = 'Edit answer';
-        answer.onclick = () => { rememberTeacherLocation(); answerEditor(ex); };
+        answer.onclick = () => { rememberTeacherLocation(ex.id); answerEditor(ex); };
         row.append(answer);
       }
       // Keep selection in its own narrow column and group the exercise controls.
