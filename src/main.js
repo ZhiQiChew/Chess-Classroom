@@ -1818,14 +1818,15 @@ async function answerEditor(ex) {
     <aside class="student-game-sidebar answer-editor-middle"><p>Play both sides on the board. Save each line separately.</p>
     <div id="ans-moves" class="var-moves"></div><div class="var-controls"><button id="ans-start">⏮</button><button id="ans-prev">◀</button><button id="ans-next">▶</button><button id="ans-end">⏭</button></div>
     <button id="ans-save">Save variation</button><button id="ans-new">New / clear board</button><button id="ans-clear-draw" type="button">Clear drawings on this position</button>
-    <p id="ans-msg" role="status"></p><h3>Answer variations</h3><div class="bulk-tools"><label><input type="checkbox" id="ans-sel-all"> Select all</label> <button type="button" id="ans-del-selected" disabled>Remove selected (0)</button></div><div id="ans-list"></div>
+    <p id="ans-msg" role="status"></p>
     <button id="ans-commit">Save all answers</button></aside>
     <aside class="student-game-sidebar answer-editor-descriptions">
     <label>1. Overall answer description — shown to students above the answer<textarea id="ans-description" rows="4" placeholder="Explain the answer to the student"></textarea></label>
     <label>2. Variation name (the tab students click) <input id="ans-name" placeholder="Optional"></label>
     <label>3. Description of this variation — shown when students view this line<textarea id="ans-line-description" rows="3" placeholder="Explain this variation"></textarea></label>
     <label>4. Comment on the selected move — shown when students reach that move<textarea id="ans-move-comment" rows="3" placeholder="Select a move, then add its explanation"></textarea></label>
-    </aside></div>`;
+    </aside>
+    <section class="answer-editor-variations"><h3>Answer variations</h3><div class="bulk-tools"><label><input type="checkbox" id="ans-sel-all"> Select all</label> <button type="button" id="ans-del-selected" disabled>Remove selected (0)</button></div><div id="ans-list"></div></section></div>`;
   $('#ans-description').value = answerDescription(ex.teacher_answer) || (typeof old === 'string' ? old : '');
   const msg = t => { $('#ans-msg').textContent = t; };
   const cg = Chessground($('#ans-board'), {fen:ex.fen, orientation:ex.board_orientation || ex.student_color || 'white', movable:{free:false, events:{after:(from,to)=>onMove(from,to)}},
@@ -1859,7 +1860,7 @@ async function answerEditor(ex) {
     const refresh=()=>{const n=ansPicked.size;$('#ans-del-selected').disabled=n===0;$('#ans-del-selected').textContent=`Remove selected (${n})`;$('#ans-sel-all').checked=lines.length>0&&lines.every(v=>ansPicked.has(v));};
     lines.forEach((v,i)=>{const r=document.createElement('div');
       const c=document.createElement('input');c.type='checkbox';c.checked=ansPicked.has(v);c.setAttribute('aria-label','Select variation');c.onchange=()=>{if(c.checked)ansPicked.add(v);else ansPicked.delete(v);refresh();};
-      r.append(c,' '+(v.name||`Answer ${i+1}`)+' ');
+      const lab=document.createElement('label');lab.className='ans-var-name';lab.append(c,' '+(v.name||`Answer ${i+1}`));r.append(lab);
       const e=document.createElement('button');e.textContent='Edit';e.onclick=()=>{edit=i;moves=[...v.moves];$('#ans-name').value=v.name||'';$('#ans-line-description').value=v.description||'';go(0);msg('Editing variation.');};
       const d=document.createElement('button');d.textContent='Remove';d.onclick=()=>{if(!confirm('Remove this answer variation?'))return;lines.splice(i,1);reset();list();msg('Save all answers to apply changes.');};r.append(e,d);box.append(r);});
     $('#ans-sel-all').onchange=()=>{if($('#ans-sel-all').checked)lines.forEach(v=>ansPicked.add(v));else ansPicked.clear();list();};
