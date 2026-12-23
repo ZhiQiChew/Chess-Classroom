@@ -1685,7 +1685,7 @@ async function manageExerciseVisibility(ex, row) {
 
 let watchedStudent = '';
 async function results(ex) {
-  $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label> <button type="button" id="del-student" hidden></button><div class="row"><div><div id="vb" class="board small"></div><div class="var-controls"><button type="button" id="at-start" title="Start">⏮</button><button type="button" id="at-prev" title="Back">◀</button><button type="button" id="at-next" title="Forward">▶</button><button type="button" id="at-end" title="End">⏭</button></div></div><div id="att">Loading…</div></div>`;
+  $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label> <button type="button" id="del-student" hidden></button><div class="row"><div><div id="vb" class="board small"></div><div class="var-controls"><button type="button" id="at-start" title="Start">⏮</button><button type="button" id="at-prev" title="Back">◀</button><button type="button" id="at-next" title="Forward">▶</button><button type="button" id="at-end" title="End">⏭</button></div></div><div class="bulk-tools"><label><input type="checkbox" id="sel-all"> Select all shown</label> <button type="button" id="del-selected" disabled>Delete selected (0)</button></div><div id="att">Loading…</div></div>`;
   const view = Chessground($('#vb'), { fen: ex.fen, orientation: ex.board_orientation || ex.student_color || 'white', viewOnly: true });
   const rows = [];
   const picker = $('#watch-student');
@@ -1710,16 +1710,19 @@ async function results(ex) {
   $('#at-next').onclick = () => step((i) => i + 1);
   $('#at-end').onclick = () => step((i, end) => end);
   // Deletes matching rows of this exercise, then removes them from the screen.
+  const picked = new Set(); // attempt ids ticked for deletion
   const remove = async (column, value, question) => {
     if (!confirm(question)) return;
-    const { data: gone, error } = await sb.from('moves').delete().eq('exercise_id', ex.id).eq(column, value).select('attempt_id');
+    const values = Array.isArray(value) ? value : [value];
+    const { data: gone, error } = await sb.from('moves').delete().eq('exercise_id', ex.id).in(column, values).select('attempt_id');
     if (error || !gone?.length) return alert('Could not delete: ' + (error?.message || 'nothing was removed. Has supabase-delete-attempts-migration.sql been run?'));
     // Reload the actual stored rows, including count-only undo events. This
     // also avoids showing stale attempts after a deletion or page reload.
     const { data: remaining, error: reloadError } = await sb.from('moves').select('*').eq('exercise_id', ex.id).order('created_at').order('id');
     if (reloadError) { alert('Deletion completed, but refresh failed: ' + reloadError.message); return; }
     rows.splice(0, rows.length, ...(remaining || []));
-    if (rows.some(r => r[column] === value)) alert('Some matching attempts remain in the database. Check the teacher delete permissions.');
+    values.forEach((v) => picked.delete(v));
+    if (rows.some(r => values.includes(r[column]))) alert('Some matching attempts remain in the database. Check the teacher delete permissions.');
     cursor = null;
     view.set({ fen: ex.fen });
     draw(); follow();
@@ -1739,6 +1742,7 @@ async function results(ex) {
     delAll.hidden = !rows.some((r) => r.student === watchedStudent);
     delAll.textContent = `Delete all of ${watchedStudent}’s attempts here`;
     const g = {};
+    [...picked].forEach((id) => { if (!rows.some((r) => r.attempt_id === id)) picked.delete(id); });
     rows.filter((r) => !watchedStudent || r.student === watchedStudent).forEach((r) => (g[r.attempt_id] ||= []).push(r));
     $('#att').innerHTML = Object.values(g).reverse().map((a) => {
       a.sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
@@ -1751,8 +1755,19 @@ async function results(ex) {
         moveRows.push(`<div class="teacher-move-row"><b>${number}.</b>${button(moves[i])}${button(moves[i + 1])}</div>`);
       }
       const undoDetails = `<div class="undo-event">↶ Take backs used: ${undos.length}</div>`;
-      return `<div class="att"><b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small> <button type="button" class="del-att" data-id="${esc(a[0].attempt_id)}">Delete attempt</button><div class="teacher-move-list">${moveRows.join('')}</div>${undoDetails}</div>`;
+      return `<div class="att"><input type="checkbox" class="sel-att" data-id="${esc(a[0].attempt_id)}" ${picked.has(a[0].attempt_id) ? 'checked' : ''} aria-label="Select attempt"> <b>${esc(a[0].student)}</b> <small>${new Date(a[0].created_at).toLocaleString()}</small> <button type="button" class="del-att" data-id="${esc(a[0].attempt_id)}">Delete attempt</button><div class="teacher-move-list">${moveRows.join('')}</div>${undoDetails}</div>`;
     }).join('') || (watchedStudent ? 'No attempts from this student on this exercise yet.' : 'No attempts yet.');
+    const boxes = [...document.querySelectorAll('.sel-att')];
+    const refreshTools = () => {
+      const n = [...picked].length;
+      $('#del-selected').disabled = n === 0;
+      $('#del-selected').textContent = `Delete selected (${n})`;
+      $('#sel-all').checked = boxes.length > 0 && boxes.every((b) => picked.has(b.dataset.id));
+    };
+    boxes.forEach((b) => (b.onchange = () => { if (b.checked) picked.add(b.dataset.id); else picked.delete(b.dataset.id); refreshTools(); }));
+    $('#sel-all').onchange = () => { boxes.forEach((b) => { b.checked = $('#sel-all').checked; if (b.checked) picked.add(b.dataset.id); else picked.delete(b.dataset.id); }); refreshTools(); };
+    $('#del-selected').onclick = () => remove('attempt_id', [...picked], `Delete ${picked.size} selected attempt(s) on "${ex.title}"? This cannot be undone.`);
+    refreshTools();
     document.querySelectorAll('.del-att').forEach((b) => (b.onclick = () => remove('attempt_id', b.dataset.id, 'Delete this attempt? This cannot be undone.')));
     document.querySelectorAll('.mv').forEach((b) => (b.onclick = () => showMove(b.dataset.id, Number(b.dataset.i))));
   };
@@ -1793,7 +1808,7 @@ async function answerEditor(ex) {
     <aside class="student-game-sidebar answer-editor-middle"><p>Play both sides on the board. Save each line separately.</p>
     <div id="ans-moves" class="var-moves"></div><div class="var-controls"><button id="ans-start">⏮</button><button id="ans-prev">◀</button><button id="ans-next">▶</button><button id="ans-end">⏭</button></div>
     <button id="ans-save">Save variation</button><button id="ans-new">New / clear board</button><button id="ans-clear-draw" type="button">Clear drawings on this position</button>
-    <p id="ans-msg" role="status"></p><h3>Answer variations</h3><div id="ans-list"></div>
+    <p id="ans-msg" role="status"></p><h3>Answer variations</h3><div class="bulk-tools"><label><input type="checkbox" id="ans-sel-all"> Select all</label> <button type="button" id="ans-del-selected" disabled>Remove selected (0)</button></div><div id="ans-list"></div>
     <button id="ans-commit">Save all answers</button></aside>
     <aside class="student-game-sidebar answer-editor-descriptions">
     <label>1. Overall answer description — shown to students above the answer<textarea id="ans-description" rows="4" placeholder="Explain the answer to the student"></textarea></label>
@@ -1827,11 +1842,19 @@ async function answerEditor(ex) {
     show([from,to]);
   }
   function reset(){moves=[];edit=-1;draft={};drawShapes={};$('#ans-name').value='';$('#ans-line-description').value='';$('#ans-move-comment').value='';go(0);}
+  const ansPicked=new Set(); // variations ticked for removal
   function list(){
     const box=$('#ans-list'); box.innerHTML='';
-    lines.forEach((v,i)=>{const r=document.createElement('div');r.textContent=(v.name||`Answer ${i+1}`)+' ';
+    [...ansPicked].forEach(v=>{if(!lines.includes(v))ansPicked.delete(v);});
+    const refresh=()=>{const n=ansPicked.size;$('#ans-del-selected').disabled=n===0;$('#ans-del-selected').textContent=`Remove selected (${n})`;$('#ans-sel-all').checked=lines.length>0&&lines.every(v=>ansPicked.has(v));};
+    lines.forEach((v,i)=>{const r=document.createElement('div');
+      const c=document.createElement('input');c.type='checkbox';c.checked=ansPicked.has(v);c.setAttribute('aria-label','Select variation');c.onchange=()=>{if(c.checked)ansPicked.add(v);else ansPicked.delete(v);refresh();};
+      r.append(c,' '+(v.name||`Answer ${i+1}`)+' ');
       const e=document.createElement('button');e.textContent='Edit';e.onclick=()=>{edit=i;moves=[...v.moves];$('#ans-name').value=v.name||'';$('#ans-line-description').value=v.description||'';go(0);msg('Editing variation.');};
       const d=document.createElement('button');d.textContent='Remove';d.onclick=()=>{if(!confirm('Remove this answer variation?'))return;lines.splice(i,1);reset();list();msg('Save all answers to apply changes.');};r.append(e,d);box.append(r);});
+    $('#ans-sel-all').onchange=()=>{if($('#ans-sel-all').checked)lines.forEach(v=>ansPicked.add(v));else ansPicked.clear();list();};
+    $('#ans-del-selected').onclick=()=>{if(!ansPicked.size)return;if(!confirm(`Remove ${ansPicked.size} selected answer variation(s)?`))return;lines=lines.filter(v=>!ansPicked.has(v));ansPicked.clear();reset();list();msg('Save all answers to apply changes.');};
+    refresh();
   }
   $('#ans-back').onclick=()=>{if(confirm('Return to exercises? Unsaved answer changes will be lost.'))returnToTeacherExercises();};
   $('#ans-start').onclick=()=>go(0);$('#ans-prev').onclick=()=>go(pos-1);$('#ans-next').onclick=()=>go(pos+1);$('#ans-end').onclick=()=>go(moves.length);
@@ -1964,11 +1987,13 @@ async function variationEditor(ex) {
     }));
   }
 
+  const pickedVars = new Set(); // saved variations ticked for deletion
   async function loadList() {
     const box = $('#ve-list');
     const { data, error } = await sb.from('variations').select('*').eq('exercise_id', ex.id).order('created_at');
     if (error) { box.textContent = 'Could not load variations: ' + error.message + ' (has the variations SQL migration been run?)'; return; }
     if (!data.length) { box.innerHTML = '<p class="muted">No saved variations yet.</p>'; return; }
+    [...pickedVars].forEach((id) => { if (!data.some((d) => d.id === id)) pickedVars.delete(id); });
     const main = ex.solution || [];
     const groups = groupVariations(main, data);
     box.innerHTML = '';
@@ -2000,7 +2025,8 @@ async function variationEditor(ex) {
         item.className = 'var-item';
         item.style.marginLeft = `${Math.min(ln.depth, 4) * 22}px`;
         const custom = isAutoName(v.name) ? '' : `<span class="var-chip">${esc(v.name)}</span>`;
-        item.innerHTML = `<b>${ln.depth ? '↳ ' : ''}Line ${ln.number}</b>${custom}<span class="var-text">${lineText(v.moves, ln.shared)}</span><button type="button" class="e">Edit</button><button type="button" class="d">Delete</button>`;
+        item.innerHTML = `<input type="checkbox" class="vsel" ${pickedVars.has(v.id) ? 'checked' : ''} aria-label="Select line"> <b>${ln.depth ? '↳ ' : ''}Line ${ln.number}</b>${custom}<span class="var-text">${lineText(v.moves, ln.shared)}</span><button type="button" class="e">Edit</button><button type="button" class="d">Delete</button>`;
+        item.querySelector('.vsel').onchange = (event) => { if (event.target.checked) pickedVars.add(v.id); else pickedVars.delete(v.id); refreshVarTools(); };
         item.querySelector('.e').onclick = () => {
           editingId = v.id; line = v.moves.slice(); $('#ve-name').value = isAutoName(v.name) ? '' : v.name; $('#ve-cancel').hidden = false;
           go(line.length); msg(`Editing Variation ${g.number} — Line ${ln.number}.`);
@@ -2017,6 +2043,32 @@ async function variationEditor(ex) {
       });
       box.append(sec);
     });
+    const tools = document.createElement('div');
+    tools.className = 'bulk-tools';
+    tools.innerHTML = '<label><input type="checkbox" class="vsel-all"> Select all</label> <button type="button" class="vdel-selected" disabled>Delete selected (0)</button>';
+    box.prepend(tools);
+    function refreshVarTools() {
+      const boxes = [...box.querySelectorAll('.vsel')];
+      tools.querySelector('.vdel-selected').disabled = pickedVars.size === 0;
+      tools.querySelector('.vdel-selected').textContent = `Delete selected (${pickedVars.size})`;
+      tools.querySelector('.vsel-all').checked = boxes.length > 0 && boxes.every((b) => b.checked);
+    }
+    tools.querySelector('.vsel-all').onchange = (event) => {
+      data.forEach((d) => { if (event.target.checked) pickedVars.add(d.id); else pickedVars.delete(d.id); });
+      box.querySelectorAll('.vsel').forEach((b) => { b.checked = event.target.checked; });
+      refreshVarTools();
+    };
+    tools.querySelector('.vdel-selected').onclick = async () => {
+      const ids = [...pickedVars];
+      if (!ids.length || !confirm(`Delete ${ids.length} selected variation line(s)? Lines that continue from them are kept, and the numbering will update.`)) return;
+      const { error: delError } = await sb.from('variations').delete().in('id', ids);
+      if (delError) return msg('Could not delete: ' + delError.message);
+      if (ids.includes(editingId)) resetEditing();
+      pickedVars.clear();
+      msg(`${ids.length} variation(s) deleted.`);
+      loadList();
+    };
+    refreshVarTools();
     syncAutoNames(groups);
   }
   renderMoves();

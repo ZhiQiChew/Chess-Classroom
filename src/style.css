@@ -674,3 +674,7 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 @media (max-width: 720px) {
   .answer-editor-layout { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
 }
+
+/* v73: bulk selection tools */
+.bulk-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
+.sel-att, .vsel { width: 18px; height: 18px; vertical-align: middle; }
