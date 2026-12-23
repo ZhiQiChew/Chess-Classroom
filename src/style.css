@@ -700,3 +700,6 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
   .answer-editor-layout > .board-wrap, .answer-editor-layout > .answer-editor-middle { grid-column: 1; grid-row: auto; }
   #ans-list { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* v77: previous / next puzzle */
+.puzzle-nav { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: 12px; vertical-align: middle; }

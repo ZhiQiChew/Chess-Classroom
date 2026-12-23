@@ -283,6 +283,13 @@ async function student() {
   const { data: subData } = await sb.from('subsections').select('*').order('created_at');
   const subs = subData || [];
   let selectedSection = studentSelectedSection;
+  studentOpenPuzzle = (target, mode, skill) => {
+    const vars = varsByEx[target.id] || [];
+    const sec = target.section || 'opening';
+    if (mode === 'study' && (sec === 'opening' || (target.solution || []).length || vars.length)) variationViewer(target, vars, studentName, session.user.id, 'study');
+    else play(target, studentName, mode, skill || 4, session.user.id, vars);
+    window.scrollTo(0, 0);
+  };
   list.innerHTML = `<nav class="section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab" data-section="${key}">${label}</button>`).join('')}</nav><section class="exercise-section" id="section-exercises"><div id="student-sub-filter"></div><div class="exercise-grid" id="student-exercise-grid"></div></section>`;
   const renderSection = () => {
     studentSelectedSection = selectedSection;
@@ -295,6 +302,7 @@ async function student() {
     grid.innerHTML = '';
     if (!exercises.length) grid.insertAdjacentHTML('beforeend', '<p class="muted">No exercises in this section yet.</p>');
     const groups = groupBySubsection(exercises, subs, selectedSection);
+    groups.forEach((g) => g.items.forEach((e) => puzzleSiblings.set(e.id, g.items)));
     const filter = $('#student-sub-filter');
     if (!groups.some(g => subsectionKey(g.sub) === studentSubFilter)) studentSubFilter = 'all';
     filter.innerHTML = groups.some(g => g.sub !== undefined) ? subsectionPicker(groups, studentSubFilter) : '';
@@ -527,7 +535,7 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
   const options = [{ name: 'Main line', moves: main }, ...vars.map((v) => ({ name: v.name, moves: v.moves || [] }))];
   let currentIdx = 0;
   let current = options[0], pos = 0, ch = new Chess(ex.fen);
-  app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)} — variations</h2>
+  app.innerHTML = `<button id="back">← Back</button>${puzzleNavHtml(ex)}<h2>${esc(ex.title)} — variations</h2>
     <div class="student-game-layout">
       <div class="board-wrap"><div id="board" class="board"></div></div>
       <aside class="student-game-sidebar">
@@ -568,12 +576,30 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
   $('#vprev').onclick = () => go(pos - 1);
   $('#vnext').onclick = () => go(pos + 1);
   $('#vend').onclick = () => go(current.moves.length);
+  bindPuzzleNav(ex, 'study', 4);
   $('#vplay').onclick = () => play({ ...ex, solution: current.moves, studyMainMoves: main, studyVariationIndex: currentIdx }, name, mode, 4, userId, vars);
   go(0);
 }
 
 // Middlegame and Checkmate: free play, no study lines, no hints.
 const FREE_SECTIONS = ['middlegame', 'checkmate'];
+
+// Previous / next puzzle: only moves within the same section and subsection, in the order of the student's list.
+const puzzleSiblings = new Map();
+let studentOpenPuzzle = null;
+function puzzleNavHtml(ex) {
+  const list = puzzleSiblings.get(ex.id) || [];
+  if (list.length < 2) return '';
+  const i = list.findIndex((e) => e.id === ex.id);
+  return `<span class="puzzle-nav"><button type="button" id="prev-puzzle" ${i <= 0 ? 'disabled' : ''}>← Previous puzzle</button><span class="muted">Puzzle ${i + 1} of ${list.length}</span><button type="button" id="next-puzzle" ${i >= list.length - 1 ? 'disabled' : ''}>Next puzzle →</button></span>`;
+}
+function bindPuzzleNav(ex, mode, skill) {
+  const list = puzzleSiblings.get(ex.id) || [];
+  const i = list.findIndex((e) => e.id === ex.id);
+  const go = (target) => { if (target && studentOpenPuzzle) studentOpenPuzzle(target, mode, skill); };
+  if ($('#prev-puzzle')) $('#prev-puzzle').onclick = () => go(list[i - 1]);
+  if ($('#next-puzzle')) $('#next-puzzle').onclick = () => go(list[i + 1]);
+}
 
 function attemptChoice(ex, name, userId) {
   app.innerHTML = `<p><button id="back">← Back</button></p><h2>${esc(ex.title)}</h2><p>How do you want to attempt this?</p><p><button id="at-engine">Play vs engine</button> <button id="at-self">Play both sides</button></p>`;
@@ -607,7 +633,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   // Keep each actual board move so Take Back can restore a complete turn.
   const history = [];
 
-  app.innerHTML = `<button id="back">← Back</button><h2>${esc(ex.title)}</h2>
+  app.innerHTML = `<button id="back">← Back</button>${puzzleNavHtml(ex)}<h2>${esc(ex.title)}</h2>
     <p>${selfPlay ? 'Play both White and Black yourself.' : `You play ${colorName(me)}${vsEngine ? ` against the engine (Level ${skill})` : ''}.`}</p>
     <div class="student-game-layout">
       <div class="board-wrap"><div id="board" class="board"></div><div id="promotion-picker" class="promotion-picker" hidden></div></div>
@@ -798,6 +824,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     sync();
   }
 
+  bindPuzzleNav(ex, mode, skill);
   $('#takeback').onclick = () => { void undoTurn(); };
 
   // Check answer: shows the teacher's answer line on the board, with its descriptions beside it.
