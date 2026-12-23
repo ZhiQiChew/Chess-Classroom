@@ -270,8 +270,6 @@ async function student() {
   app.innerHTML = `<h1>Chess practice</h1>
     <p>Signed in as <strong>${esc(studentName)}</strong> <span class="muted">(${esc(email)})</span> <button id="profile-link">My profile</button> <button id="student-out">Sign out</button></p>
     <div id="list">Loading…</div>`;
-  app.querySelectorAll('[data-teacher-tab]').forEach(t => t.classList.toggle('active', t.dataset.teacherTab === teacherActiveTab));
-  app.querySelectorAll('.teacher-tab-panel').forEach(p => p.classList.toggle('active', p.id === `teacher-tab-${teacherActiveTab}`));
   $('#profile-link').onclick = () => { location.hash = '/profile'; };
   $('#student-out').onclick = async () => { await sb.auth.signOut(); location.hash = '/student-login'; };
   const { data, error } = await sb.from('exercises').select('*').order('created_at');
@@ -1284,6 +1282,8 @@ async function teacher() {
     <section class="teacher-tab-panel" id="teacher-tab-exercises">
       <h2>Exercises</h2><div id="edit-position-host"></div><div id="exs"></div><div id="res"></div>
     </section>`;
+  app.querySelectorAll('[data-teacher-tab]').forEach(t => t.classList.toggle('active', t.dataset.teacherTab === teacherActiveTab));
+  app.querySelectorAll('.teacher-tab-panel').forEach(p => p.classList.toggle('active', p.id === `teacher-tab-${teacherActiveTab}`));
   app.querySelectorAll('[data-teacher-tab]').forEach(button => {
     button.onclick = () => {
       const target = button.dataset.teacherTab;
