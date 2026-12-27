@@ -353,12 +353,6 @@ async function student() {
         row.append(b);
       });
       const vars = varsByEx[ex.id] || [];
-      if ((vars.length || endgameAnswerLines(ex)) && selectedSection !== 'opening' && !free) {
-        const vb = document.createElement('button');
-        vb.textContent = `Variations (${vars.length})`;
-        vb.onclick = () => { rememberStudentLocation(); variationViewer(ex, vars, studentName, session.user.id); };
-        row.append(vb);
-      }
       // Attempt history is enabled for Middlegame, Endgame and Checkmate exercises.
       if (['middlegame', 'endgame', 'checkmate'].includes(ex.section)) {
         const past = document.createElement('button');

@@ -710,3 +710,7 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 .import-answers { display: block; margin: 8px 0; }
 
 .study-description p { margin: 6px 0; }
+
+/* v82: keep the line breaks teachers type in descriptions and comments */
+.answer-description, .answer-note, .study-description p, .study-annotation,
+.answer-panel p, .exercise-row .muted { white-space: pre-line; overflow-wrap: anywhere; }
