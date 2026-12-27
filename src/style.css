@@ -714,3 +714,15 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 /* v82: keep the line breaks teachers type in descriptions and comments */
 .answer-description, .answer-note, .study-description p, .study-annotation,
 .answer-panel p, .exercise-row .muted { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* v83: student descriptions in a third column */
+.student-game-descriptions { min-width: 0; }
+.student-game-descriptions .answer-description, .student-game-descriptions .answer-note, .student-game-descriptions .study-description p { margin: 0 0 10px; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+.student-game-layout.three-col { grid-template-columns: minmax(0, 560px) minmax(230px, 310px) minmax(220px, 1fr); max-width: 1240px; }
+@media (max-width: 1150px) {
+  .student-game-layout.three-col { grid-template-columns: minmax(0, 560px) minmax(230px, 310px); max-width: 920px; }
+  .student-game-layout.three-col .student-game-descriptions { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .student-game-layout.three-col { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+}

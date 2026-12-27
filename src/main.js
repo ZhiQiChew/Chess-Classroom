@@ -563,14 +563,15 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
   let currentIdx = 0;
   let current = options[0], pos = 0, ch = new Chess(ex.fen);
   app.innerHTML = `<button id="back">← Back</button>${puzzleNavHtml(ex)}<h2>${esc(ex.title)} — variations</h2>
-    <div class="student-game-layout">
+    <div class="student-game-layout" id="study-layout">
       <div class="board-wrap"><div id="board" class="board"></div></div>
       <aside class="student-game-sidebar">
         <div id="line-chooser" class="line-chooser"></div>
         <div class="var-controls"><button type="button" id="vstart" title="Start">⏮</button><button type="button" id="vprev" title="Back">◀</button><button type="button" id="vnext" title="Forward">▶</button><button type="button" id="vend" title="End">⏭</button></div>
-        <div id="study-description" class="study-description"></div><div id="vmoves" class="var-moves"></div><div id="study-annotation" class="study-annotation" aria-live="polite"></div>
+        <div id="vmoves" class="var-moves"></div>
         <button type="button" id="vplay">Practise this line</button>
       </aside>
+      <aside class="student-game-sidebar student-game-descriptions" id="study-descriptions" hidden><div id="study-description" class="study-description"></div><div id="study-annotation" class="study-annotation" aria-live="polite"></div></aside>
     </div>`;
   const cg = Chessground($('#board'), { fen: ex.fen, orientation: ex.board_orientation || side, viewOnly: true });
   function renderMoves() {
@@ -582,6 +583,9 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
     $('#study-description').innerHTML = [answerDesc, lineInfo(currentIdx)?.description].filter(Boolean).map((t) => `<p>${esc(t)}</p>`).join('');
     const mark = marks[String(pos - 1)];
     $('#study-annotation').textContent = mark ? [mark.glyph, mark.comment].filter(Boolean).join('  ') : '';
+    const anyText = !!($('#study-description').innerHTML || $('#study-annotation').textContent);
+    $('#study-descriptions').hidden = !anyText;
+    $('#study-layout').classList.toggle('three-col', anyText);
   }
   function go(p) {
     pos = Math.max(0, Math.min(current.moves.length, p));
@@ -666,7 +670,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
 
   app.innerHTML = `<button id="back">← Back</button>${puzzleNavHtml(ex)}<h2>${esc(ex.title)}</h2>
     <p>${selfPlay ? 'Play both White and Black yourself.' : `You play ${colorName(me)}${vsEngine ? ` against the engine (Level ${skill})` : ''}.`}</p>
-    <div class="student-game-layout">
+    <div class="student-game-layout" id="play-layout">
       <div class="board-wrap"><div id="board" class="board"></div><div id="promotion-picker" class="promotion-picker" hidden></div></div>
       <aside class="student-game-sidebar">
         ${openingStudy ? `<div class="opening-study-options">
@@ -686,6 +690,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
         ${hasAnswer ? '<button type="button" id="check-answer" class="check-answer">Check answer</button><section id="answer-panel" class="answer-panel" hidden></section>' : ''}
         <p id="hint-msg" class="hint-message" aria-live="polite"></p>
       </aside>
+      <aside class="student-game-sidebar student-game-descriptions" id="answer-descriptions" hidden></aside>
     </div>`;
   $('#back').onclick = returnToStudent;
   if (openingStudy) {
@@ -879,22 +884,26 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   }
   const topAreas = () => [$('#pl-start').parentElement, $('#move-list').closest('.student-moves')];
   function renderAnswer() {
-    const panel = $('#answer-panel'), top = $('#answer-top');
+    const panel = $('#answer-panel'), top = $('#answer-top'), side = $('#answer-descriptions');
     const line = answerData.lines[aLine];
-    let html = '';
-    if (answerData.description) html += `<p class="answer-description">${esc(answerData.description)}</p>`;
-    if (answerData.text) html += `<p class="answer-description">${esc(answerData.text)}</p>`;
+    let html = '', desc = '';
+    if (answerData.description) desc += `<p class="answer-description">${esc(answerData.description)}</p>`;
+    if (answerData.text) desc += `<p class="answer-description">${esc(answerData.text)}</p>`;
     if (answerData.lines.length > 1) html += `<div class="answer-lines">${answerData.lines.map((v, i) => `<button type="button" class="al ${i === aLine ? 'active' : ''}" data-i="${i}">${esc(v.name || `Answer ${i + 1}`)}</button>`).join(' ')}</div>`;
     let topHtml = '';
     if (line) {
       const mark = line.annotations?.[String(aPos - 1)];
-      html += `${answerData.lines.length > 1 ? '' : `<h4>${esc(line.name || 'Answer')}</h4>`}${line.description ? `<p class="answer-description">${esc(line.description)}</p>` : ''}
-        <p class="answer-note">${mark ? esc([mark.glyph, mark.comment].filter(Boolean).join('  ')) : ''}</p>`;
+      if (answerData.lines.length <= 1) html += `<h4>${esc(line.name || 'Answer')}</h4>`;
+      if (line.description) desc += `<p class="answer-description">${esc(line.description)}</p>`;
+      if (mark) desc += `<p class="answer-note">${esc([mark.glyph, mark.comment].filter(Boolean).join('  '))}</p>`;
       topHtml = `<div class="var-controls"><button type="button" id="pa-start" title="Start">⏮</button><button type="button" id="pa-prev" title="Back">◀</button><button type="button" id="pa-next" title="Forward">▶</button><button type="button" id="pa-end" title="End">⏭</button></div>
         <section class="student-moves"><h3>Answer moves</h3><div class="answer-moves">${numbered(ex.fen, line.moves || []).map((m) => `${m.prefix ? `<span class="mn">${m.prefix}</span>` : ''}<button type="button" class="vm ${m.idx === aPos ? 'active' : ''}" data-pos="${m.idx}">${esc(m.san)}</button>`).join('')}</div></section>`;
     }
     panel.innerHTML = html;
     top.innerHTML = topHtml;
+    side.innerHTML = desc;
+    side.hidden = !desc;
+    $('#play-layout').classList.toggle('three-col', !!desc);
     panel.querySelectorAll('.al').forEach((b) => { b.onclick = () => { aLine = Number(b.dataset.i); aPos = 0; showAnswerPosition(); renderAnswer(); }; });
     if (line) {
       const go = (p) => { aPos = Math.max(0, Math.min(line.moves.length, p)); showAnswerPosition(); renderAnswer(); };
@@ -908,6 +917,8 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
     answerOpen = false;
     cg.setShapes([]);
     $('#answer-panel').hidden = true;
+    $('#answer-descriptions').hidden = true;
+    $('#play-layout').classList.remove('three-col');
     $('#answer-top').hidden = true;
     topAreas().forEach((el) => { if (el) el.style.display = ''; });
     $('#check-answer').textContent = 'Check answer';
