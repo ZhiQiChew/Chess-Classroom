@@ -1158,6 +1158,24 @@ async function chapterNames(section, subsection, titles) {
   });
 }
 
+const isAutoTitle = (t) => /^chapter\s+\d+$/i.test(String(t || '').trim());
+// Moves positions to a section/subsection. A position with an automatic "Chapter N" title takes the
+// next free chapter number in its new place (same rule as importing); other titles are left alone.
+async function moveExercises(list, section, subsection, withSubsection = true) {
+  const moving = list.filter((ex) => (ex.section || 'opening') !== section || (ex.subsection_id || null) !== (subsection || null));
+  const auto = moving.filter((ex) => isAutoTitle(ex.title)).sort(compareTitles);
+  const plain = moving.filter((ex) => !isAutoTitle(ex.title));
+  const base = withSubsection ? { section, subsection_id: subsection || null } : { section };
+  if (plain.length) { const { error } = await sb.from('exercises').update(base).in('id', plain.map((ex) => ex.id)); if (error) throw error; }
+  if (auto.length) {
+    const names = await chapterNames(section, subsection || null, auto.map(() => ''));
+    for (let i = 0; i < auto.length; i++) {
+      const { error } = await sb.from('exercises').update({ ...base, title: names[i].title }).eq('id', auto[i].id);
+      if (error) throw error;
+    }
+  }
+}
+
 function exercisePGN(ex, variations) {
   const quote = s => JSON.stringify(String(s || '').replace(/[\r\n]/g, ' ')).slice(1, -1);
   const games = [{name: ex.title, moves: ex.solution || []}, ...variations.map(v => ({name: `${ex.title} - ${v.name}`, moves: v.moves || []}))];
@@ -1238,7 +1256,7 @@ function openPositionEditor(existing = null) {
     $('#setup-board').querySelectorAll('.setup-square').forEach(b=>b.title=`${'abcdefgh'[Number(b.dataset.square)%8]}${8-Math.floor(Number(b.dataset.square)/8)}`);
   };
   const pieceRow = color => SETUP_PIECES.filter(p=>p[0]===color).map(p=>`<button type="button" class="setup-piece" data-color="${p[0]}" data-role="${p[1]}" title="${p[0]} ${p[1]}">${p[2]}</button>`).join('');
-  host.innerHTML = `<section class="position-editor"><div class="position-editor-head"><h3>${existing?'Edit starting position':'Set up a new position'}</h3><button type="button" id="close-position-editor">Close</button></div><div class="position-editor-layout"><div><div id="setup-board" class="setup-board"></div><div class="setup-board-tools"><button type="button" id="setup-clear">Clear board</button><button type="button" id="setup-start">Starting position</button><button type="button" id="setup-flip">Flip board</button></div></div><div class="setup-controls"><label>Choose a piece</label><div id="setup-piece-palette" class="setup-piece-palette"><div class="setup-piece-row" aria-label="White pieces">${pieceRow('white')}</div><div class="setup-piece-row" aria-label="Black pieces">${pieceRow('black')}</div><div class="setup-piece-row setup-trash-row"><button type="button" class="setup-piece setup-trash" data-role="empty" title="Remove piece from square" aria-label="Remove piece">🗑</button></div></div><label>Section <select id="setup-section">${SECTIONS.map(([key,name])=>`<option value="${key}">${name}</option>`).join('')}</select></label><label>Subsection <select id="setup-subsection"><option value="">General (no subsection)</option></select></label><label>Position title <input id="setup-title" maxlength="120" value="${esc(existing?.description || existing?.title || '')}" placeholder="e.g. Back-rank checkmate"></label><label>Side to move <select id="setup-turn"><option value="w">White</option><option value="b">Black</option></select></label><label>Student plays <select id="setup-student"><option value="white">White</option><option value="black">Black</option></select></label><label>Board orientation <select id="setup-orientation"><option value="white">White at bottom</option><option value="black">Black at bottom</option></select></label><p class="muted">Select a white or black piece, then click a square to place it. Click the same piece on its square to remove it, or use the trash button.</p><button type="button" id="save-position">${existing?'Save position changes':'Add exercise'}</button><span id="setup-message" class="muted"></span></div></div></section>`;
+  host.innerHTML = `<section class="position-editor"><div class="position-editor-head"><h3>${existing?'Edit starting position':'Set up a new position'}</h3><button type="button" id="close-position-editor">Close</button></div><div class="position-editor-layout"><div><div id="setup-board" class="setup-board"></div><div class="setup-board-tools"><button type="button" id="setup-clear">Clear board</button><button type="button" id="setup-start">Starting position</button><button type="button" id="setup-flip">Flip board</button></div></div><div class="setup-controls"><label>Choose a piece</label><div id="setup-piece-palette" class="setup-piece-palette"><div class="setup-piece-row" aria-label="White pieces">${pieceRow('white')}</div><div class="setup-piece-row" aria-label="Black pieces">${pieceRow('black')}</div><div class="setup-piece-row setup-trash-row"><button type="button" class="setup-piece setup-trash" data-role="empty" title="Remove piece from square" aria-label="Remove piece">🗑</button></div></div><label>Section <select id="setup-section">${SECTIONS.map(([key,name])=>`<option value="${key}">${name}</option>`).join('')}</select></label><label>Subsection <select id="setup-subsection"><option value="">General (no subsection)</option></select></label><label>Position title <input id="setup-title" maxlength="120" value="${esc(existing?.title || '')}" placeholder="${existing ? 'Title of this position' : 'Leave blank for the next Chapter number'}"></label><label>Description <textarea id="setup-description" rows="2" maxlength="500" placeholder="Optional description shown with the position">${esc(existing?.description || '')}</textarea></label><label>Side to move <select id="setup-turn"><option value="w">White</option><option value="b">Black</option></select></label><label>Student plays <select id="setup-student"><option value="white">White</option><option value="black">Black</option></select></label><label>Board orientation <select id="setup-orientation"><option value="white">White at bottom</option><option value="black">Black at bottom</option></select></label><p class="muted">Select a white or black piece, then click a square to place it. Click the same piece on its square to remove it, or use the trash button.</p><button type="button" id="save-position">${existing?'Save position changes':'Add exercise'}</button><span id="setup-message" class="muted"></span></div></div></section>`;
   $('#setup-student').value=existing?.student_color || 'white'; $('#setup-orientation').value=orientation;
   $('#setup-section').value=existing?.section || 'middlegame';
   const fillSetupSubs=()=>{const sec=$('#setup-section').value,sub=$('#setup-subsection');sub.innerHTML='<option value="">General (no subsection)</option>'+teacherSubsections.filter(x=>x.section===sec).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');};
@@ -1254,15 +1272,17 @@ function openPositionEditor(existing = null) {
   $('#setup-orientation').onchange=()=>{orientation=$('#setup-orientation').value;render();};
   $('#close-position-editor').onclick=()=>{host.innerHTML='';};
   $('#save-position').onclick=async()=>{
-    const message=$('#setup-message'),title=$('#setup-title').value.trim(); if(!title){message.textContent='Enter a position title.';return;}
+    const message=$('#setup-message'),title=$('#setup-title').value.trim(),description=$('#setup-description').value.trim(); if(!title&&existing){message.textContent='Enter a position title.';return;}
     const fen=fenOf();try{new Chess(fen);}catch(e){message.textContent=`Invalid chess position: ${e.message}`;return;}
     const section=$('#setup-section').value;const subsection=$('#setup-subsection').value || null;
-    const payload={title,fen,student_color:$('#setup-student').value,board_orientation:orientation,section,subsection_id:subsection};
+    const payload={title,description,fen,student_color:$('#setup-student').value,board_orientation:orientation,section,subsection_id:subsection};
     const button=$('#save-position');button.disabled=true;message.textContent='Saving…';
     let result;
     try {
-      if (!existing) Object.assign(payload, (await chapterNames(section, subsection, [title]))[0]);
-      else { delete payload.title; payload.description = title; }
+      const moved = existing && ((existing.section || 'opening') !== section || (existing.subsection_id || null) !== (subsection || null));
+      if (!existing && !title) payload.title = (await chapterNames(section, subsection, ['']))[0].title;
+      // An automatic "Chapter N" title follows the position to its new section/subsection.
+      if (moved && title === existing.title && isAutoTitle(title)) payload.title = (await chapterNames(section, subsection, ['']))[0].title;
       result=existing?await sb.from('exercises').update(payload).eq('id',existing.id):await sb.from('exercises').insert(payload);
     } catch(e) { result={error:e}; }
     button.disabled=false;if(result.error){message.textContent=`Could not save: ${result.error.message}`;return;}
@@ -1573,7 +1593,12 @@ async function listExercises() {
   };
   bulk.querySelector('.bulk-move').onclick = e => {
     const [section, sub] = bulk.querySelector('.bulk-place').value.split('|');
-    bulkUpdate({section, subsection_id:sub || null}, e.currentTarget);
+    if (!selected.size) return alert('Select at least one position.');
+    const button = e.currentTarget; button.disabled = true;
+    moveExercises((data || []).filter(ex => selected.has(ex.id)), section, sub || null)
+      .then(() => listExercises())
+      .catch(error => alert('Could not move selected positions: ' + error.message))
+      .finally(() => { button.disabled = false; });
   };
   const bulkSave = bulk.querySelector('.bulk-save');
   if (bulkSave) bulkSave.onclick = e => {
@@ -1645,10 +1670,8 @@ async function listExercises() {
       placeSelect.onchange = async () => {
         placeSelect.disabled = true;
         const [newSection, subId] = placeSelect.value.split('|');
-        const change = subError ? { section: newSection } : { section: newSection, subsection_id: subId || null };
-        const { error } = await sb.from('exercises').update(change).eq('id', ex.id);
-        if (error) { alert('Could not move the exercise: ' + error.message); placeSelect.value = current; placeSelect.disabled = false; }
-        else listExercises();
+        try { await moveExercises([ex], newSection, subId || null, !subError); listExercises(); }
+        catch (error) { alert('Could not move the exercise: ' + error.message); placeSelect.value = current; placeSelect.disabled = false; }
       };
       if (section === 'opening') row.querySelector('.edit-position').remove();
       else row.querySelector('.edit-position').onclick = () => openPositionEditor(ex);
