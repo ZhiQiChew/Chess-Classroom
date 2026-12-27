@@ -703,3 +703,8 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 
 /* v77: previous / next puzzle */
 .puzzle-nav { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: 12px; vertical-align: middle; }
+
+/* v79: answer / attempt filters and import option */
+#teacher-answer-filter, #student-attempt-filter { margin: 6px 0 10px; }
+.attempted-badge { color: #2f7d4f; font-weight: 600; font-size: .9em; white-space: nowrap; }
+.import-answers { display: block; margin: 8px 0; }

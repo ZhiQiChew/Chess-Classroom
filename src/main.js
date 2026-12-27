@@ -282,6 +282,15 @@ async function student() {
   (vdata || []).forEach((v) => (varsByEx[v.exercise_id] ||= []).push(v));
   const { data: subData } = await sb.from('subsections').select('*').order('created_at');
   const subs = subData || [];
+  // Positions this student has attempted (saved attempts; Opening practice is not saved).
+  const attempted = new Set();
+  let attemptsKnown = true;
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data: page, error: pageError } = await sb.from('moves').select('exercise_id').eq('user_id', session.user.id).order('created_at').range(from, from + 999);
+    if (pageError) { attemptsKnown = false; break; }
+    (page || []).forEach((m) => attempted.add(m.exercise_id));
+    if ((page || []).length < 1000) break;
+  }
   let selectedSection = studentSelectedSection;
   studentOpenPuzzle = (target, mode, skill) => {
     const vars = varsByEx[target.id] || [];
@@ -290,7 +299,7 @@ async function student() {
     else play(target, studentName, mode, skill || 4, session.user.id, vars);
     window.scrollTo(0, 0);
   };
-  list.innerHTML = `<nav class="section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab" data-section="${key}">${label}</button>`).join('')}</nav><section class="exercise-section" id="section-exercises"><div id="student-sub-filter"></div><div class="exercise-grid" id="student-exercise-grid"></div></section>`;
+  list.innerHTML = `<nav class="section-tabs" aria-label="Exercise sections">${sections.map(([key, label]) => `<button type="button" class="section-tab" data-section="${key}">${label}</button>`).join('')}</nav><section class="exercise-section" id="section-exercises"><div id="student-sub-filter"></div><div id="student-attempt-filter"></div><div class="exercise-grid" id="student-exercise-grid"></div></section>`;
   const renderSection = () => {
     studentSelectedSection = selectedSection;
     list.querySelectorAll('.section-tab').forEach((b) => b.classList.toggle('active', b.dataset.section === selectedSection));
@@ -307,14 +316,27 @@ async function student() {
     if (!groups.some(g => subsectionKey(g.sub) === studentSubFilter)) studentSubFilter = 'all';
     filter.innerHTML = groups.some(g => g.sub !== undefined) ? subsectionPicker(groups, studentSubFilter) : '';
     if (filter.querySelector('select')) filter.querySelector('select').onchange = e => { studentSubFilter = e.target.value; renderSection(); };
+    const canFilter = attemptsKnown && selectedSection !== 'opening';
+    const activeFilter = canFilter ? studentAttemptFilter : 'all';
+    const keep = (ex) => activeFilter === 'all' || (activeFilter === 'new') === !attempted.has(ex.id);
+    const attemptBox = $('#student-attempt-filter');
+    if (canFilter) {
+      const done = exercises.filter((ex) => attempted.has(ex.id)).length;
+      attemptBox.innerHTML = `<label>Show <select><option value="all">All positions</option><option value="new">Not attempted yet (${exercises.length - done})</option><option value="done">Attempted (${done})</option></select></label>`;
+      attemptBox.querySelector('select').value = studentAttemptFilter;
+      attemptBox.querySelector('select').onchange = (e) => { studentAttemptFilter = e.target.value; renderSection(); };
+    } else attemptBox.innerHTML = '';
+    if (exercises.length && !exercises.some(keep)) grid.insertAdjacentHTML('beforeend', '<p class="muted">No positions match this filter.</p>');
     groups.filter(g => studentSubFilter === 'all' || subsectionKey(g.sub) === studentSubFilter).forEach(({ sub, items }) => {
-      if (!items.length) return;
+      const shown = items.filter(keep);
+      if (!shown.length) return;
       if (sub !== undefined) grid.insertAdjacentHTML('beforeend', `<h3 class="subsection-title">${esc(sub?.name || 'General')}</h3>`);
-      items.forEach((ex) => {
+      shown.forEach((ex) => {
       const row = document.createElement('div');
       row.className = 'exercise-row';
       row.innerHTML = `<b>${items.indexOf(ex) + 1}. ${esc(ex.title)}</b><span class="exercise-side-label">You play ${esc(ex.student_color || 'white')}</span>`;
       if (ex.description) row.insertAdjacentHTML('beforeend', `<span class="muted">${esc(ex.description)}</span>`);
+      if (canFilter && attempted.has(ex.id)) row.querySelector('b').insertAdjacentHTML('afterend', '<span class="attempted-badge" title="You have attempted this position">✓ Attempted</span>');
       const free = FREE_SECTIONS.includes(selectedSection);
       const modes = free ? [['Attempt', 'attempt']] : selectedSection === 'opening' ? [['Study line', 'study']] : [['Study line', 'study'], ['Play both sides', 'self']];
       if (selectedSection !== 'opening' && !free) modes.splice(1, 0, ['Play vs engine', 'engine']);
@@ -1056,7 +1078,7 @@ function parseMainAnnotations(pgn, fen) {
   const glyphs = {'$1':'!','$2':'?','$3':'!!','$4':'??','$5':'!?','$6':'?!'};
   for (let token of tokens) {
     if (token.startsWith('{') || token.startsWith(';')) {
-      const comment = token.startsWith('{') ? token.slice(1, -1).trim() : token.slice(1).trim();
+      const comment = readComment(token.startsWith('{') ? token.slice(1, -1) : token.slice(1)).text;
       if (last >= 0 && comment) annotations[last] = { ...(annotations[last] || {}), comment: [annotations[last]?.comment, comment].filter(Boolean).join('\n') };
       continue;
     }
@@ -1070,6 +1092,78 @@ function parseMainAnnotations(pgn, fen) {
     try { chess.move(token); last = ply; ply++; } catch { /* Ignore non-move tokens. */ }
   }
   return annotations;
+}
+
+// Lichess drawings live in comments: [%cal Ge2e4] arrows and [%csl Gd4] circles (G/R/Y/B colours).
+const SHAPE_BRUSH = { G: 'green', R: 'red', Y: 'yellow', B: 'blue' };
+function readComment(raw) {
+  const shapes = [];
+  const text = String(raw || '').replace(/\[%(cal|csl)\s+([^\]]*)\]/g, (_, kind, list) => {
+    list.split(',').map((x) => x.trim()).filter(Boolean).forEach((item) => {
+      const brush = SHAPE_BRUSH[item[0]], sq = item.slice(1);
+      if (!brush) return;
+      if (kind === 'csl' && /^[a-h][1-8]$/.test(sq)) shapes.push({ orig: sq, brush });
+      if (kind === 'cal' && /^[a-h][1-8][a-h][1-8]$/.test(sq)) shapes.push({ orig: sq.slice(0, 2), dest: sq.slice(2), brush });
+    });
+    return '';
+  }).replace(/\[%[^\]]*\]/g, '').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  return { text, shapes };
+}
+
+// Turns a chapter's main line and variations into answer lines, keeping comments, glyphs, arrows and circles.
+function parseAnswerTree(pgn, fen) {
+  const body = pgn.split('\n').filter((l) => !/^\s*\[/.test(l)).join('\n');
+  const toks = body.match(/\{[^}]*\}|;[^\n]*|\(|\)|\$\d+|[^\s(){};]+/g) || [];
+  const glyphs = { '$1': '!', '$2': '?', '$3': '!!', '$4': '??', '$5': '!?', '$6': '?!' };
+  let i = 0;
+  const parseSeq = () => {
+    const nodes = [], seq = { nodes, intro: '', introShapes: [] };
+    while (i < toks.length) {
+      const t = toks[i++], last = nodes[nodes.length - 1];
+      if (t === ')') break;
+      if (t === '(') { const sub = parseSeq(); if (last) last.alts.push(sub); continue; }
+      if (t[0] === '{' || t[0] === ';') {
+        const c = readComment(t[0] === '{' ? t.slice(1, -1) : t.slice(1));
+        if (last) { if (c.text) last.comment = [last.comment, c.text].filter(Boolean).join('\n'); last.shapes.push(...c.shapes); }
+        else { if (c.text) seq.intro = [seq.intro, c.text].filter(Boolean).join('\n'); seq.introShapes.push(...c.shapes); }
+        continue;
+      }
+      if (/^\$\d+$/.test(t)) { if (last && glyphs[t]) last.glyph = glyphs[t]; continue; }
+      if (/^(1-0|0-1|1\/2-1\/2|\*)$/.test(t)) continue;
+      const m = t.replace(/^\d*\.+/, '').match(/^(.*?)([!?]*)$/);
+      if (!m[1]) continue;
+      nodes.push({ san: m[1], glyph: m[2] || '', comment: '', shapes: [], alts: [] });
+    }
+    return seq;
+  };
+  const root = parseSeq();
+  const found = [];
+  const walk = (seq, prefix) => {
+    const moves = prefix.moves.slice(), ann = { ...prefix.ann }, shapes = { ...prefix.shapes };
+    const game = new Chess(fen);
+    for (const mv of moves) game.move(mv);
+    if (seq.introShapes.length) shapes[moves.length] = seq.introShapes.map(({ orig, dest, brush }) => (dest ? { orig, dest, brush } : { orig, brush }));
+    const alts = [];
+    for (const n of seq.nodes) {
+      let played;
+      try { played = game.move(n.san); } catch { break; }
+      n.alts.forEach((sub) => alts.push({ sub, prefix: { moves: moves.slice(), ann: { ...ann }, shapes: { ...shapes } } }));
+      moves.push(played.san);
+      const idx = moves.length - 1;
+      if (n.comment || n.glyph) ann[idx] = { ...(n.glyph ? { glyph: n.glyph } : {}), ...(n.comment ? { comment: n.comment } : {}) };
+      if (n.shapes.length) shapes[moves.length] = n.shapes.map(({ orig, dest, brush }) => (dest ? { orig, dest, brush } : { orig, brush }));
+    }
+    found.push({ moves, annotations: ann, shapes, intro: seq.intro });
+    alts.forEach((a) => walk(a.sub, a.prefix));
+  };
+  walk(root, { moves: [], ann: {}, shapes: {} });
+  const lines = [];
+  found.forEach((f, k) => {
+    if (!f.moves.length) return;
+    if (lines.some((l) => f.moves.every((m, j) => m === l.moves[j]))) return; // same as, or part of, a line already kept
+    lines.push({ name: `Answer ${lines.length + 1}`, description: k === 0 ? '' : f.intro, moves: f.moves, annotations: f.annotations, shapes: f.shapes });
+  });
+  return { description: root.intro || '', lines };
 }
 
 // Reads one PGN chapter: starting position, main line and every variation
@@ -1133,7 +1227,7 @@ function parseChapter(pgn) {
   const orientationTag = Object.entries(tags).find(([k]) => /^(orientation|boardorientation)$/i.test(k))?.[1]?.toLowerCase();
   const student_color = fen.split(' ')[1] === 'b' ? 'black' : 'white';
   const orientation = ['white', 'black'].includes(orientationTag) ? orientationTag : student_color;
-  return { title: tags.ChapterName || tags.Event || 'Chapter', fen, student_color, orientation, solution: mainN, variations, annotations: parseMainAnnotations(pgn, fen) };
+  return { title: tags.ChapterName || tags.Event || 'Chapter', fen, student_color, orientation, solution: mainN, variations, annotations: parseMainAnnotations(pgn, fen), answer: parseAnswerTree(pgn, fen) };
 }
 
 let chan;
@@ -1217,6 +1311,8 @@ function subsectionPicker(groups, selected) {
   return `<label class="subsection-picker">View subsection <select aria-label="View subsection"><option value="all">All subsections</option>${groups.filter(g => g.sub !== undefined).map(g => `<option value="${subsectionKey(g.sub)}" ${selected === subsectionKey(g.sub) ? 'selected' : ''}>${esc(g.sub?.name || 'General')}</option>`).join('')}</select></label>`;
 }
 let teacherSubFilter = 'all';
+let teacherAnswerFilter = 'all';
+let studentAttemptFilter = 'all';
 
 function fillImportSubsections() {
   const select = $('#exercise-subsection');
@@ -1320,7 +1416,7 @@ async function teacher() {
       <label>Subsection <select id="exercise-subsection"></select></label><br>
       <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>
       <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
-      <button id="preview-import" type="button">Preview positions</button> <button id="imp">Import</button> <span id="imsg"></span><div id="import-preview"></div>
+      <label class="import-answers"><input type="checkbox" id="import-answers" checked> Also import the main line and variations as the answer (comments, arrows and circles included)</label> <button id="preview-import" type="button">Preview positions</button> <button id="imp">Import</button> <span id="imsg"></span><div id="import-preview"></div>
       <hr class="section-divider">
       <h2>Add position manually</h2>
       <p class="muted">Set up a chess position directly on the board without importing a PGN.</p>
@@ -1398,8 +1494,9 @@ async function teacher() {
       const section = $('#exercise-section').value;
       const subsection = $('#exercise-subsection').value;
       const extra = { section, subsection_id: subsection || null };
+      const withAnswers = $('#import-answers').checked;
       const names = await chapterNames(section, subsection, parsed.map(c => c.title));
-      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, orientation, annotations, ...row }, i) => ({ ...row, teacher_answer: JSON.stringify({ kind: 'board-answers-v1', description: '', mainAnnotations: annotations || {}, lines: [] }), ...names[i], board_orientation: orientation, ...extra })));
+      const { error } = await sb.from('exercises').insert(parsed.map(({ variations, orientation, annotations, answer, ...row }, i) => ({ ...row, teacher_answer: JSON.stringify(withAnswers && answer?.lines?.length ? { kind: 'board-answers-v1', description: answer.description || '', lines: answer.lines } : { kind: 'board-answers-v1', description: '', mainAnnotations: annotations || {}, lines: [] }), ...names[i], board_orientation: orientation, ...extra })));
       if (error) throw error;
       const varRows = parsed.flatMap((c) => c.variations.map((v) => ({ exercise_id: c.id, name: v.name, moves: v.moves })));
       let note = '';
@@ -1516,7 +1613,7 @@ async function listExercises() {
   box.innerHTML = `<nav class="section-tabs teacher-section-tabs" aria-label="Exercise sections">${SECTIONS.map(([key, name]) => `<button type="button" class="section-tab ${section === key ? 'active' : ''}" data-section="${key}">${name}</button>`).join('')}</nav>
     <section class="exercise-section"><h2>${label}</h2>
     ${subError ? `<p class="muted">Subsections are unavailable (${esc(subError.message)}). Run supabase-subsections-migration.sql.</p>` : `<div class="subsection-add"><input id="new-sub" maxlength="60" placeholder="New subsection in ${label}"><button id="add-sub">Add subsection</button></div>`}
-    <div id="teacher-sub-filter"></div><div class="teacher-exercise-grid" id="teacher-exercise-grid"></div></section>`;
+    <div id="teacher-sub-filter"></div><div id="teacher-answer-filter"></div><div class="teacher-exercise-grid" id="teacher-exercise-grid"></div></section>`;
   box.querySelectorAll('.section-tab').forEach((button) => {
     button.onclick = () => { teacherSelectedSection = button.dataset.section; teacherSubFilter = 'all'; listExercises(); };
   });
@@ -1530,7 +1627,17 @@ async function listExercises() {
     else listExercises();
   };
   const grid = $('#teacher-exercise-grid');
-  const exercises = (data || []).filter((ex) => (ex.section || 'opening') === section);
+  const sectionAll = (data || []).filter((ex) => (ex.section || 'opening') === section);
+  const canFilterAnswers = FREE_SECTIONS.includes(section);
+  if (!canFilterAnswers) teacherAnswerFilter = 'all';
+  const exercises = sectionAll.filter((ex) => teacherAnswerFilter === 'all' || (teacherAnswerFilter === 'none') === !exerciseHasAnswer(ex));
+  if (canFilterAnswers) {
+    const missing = sectionAll.filter((ex) => !exerciseHasAnswer(ex)).length;
+    $('#teacher-answer-filter').innerHTML = `<label>Answer <select><option value="all">All positions</option><option value="none">No answer yet (${missing})</option><option value="has">Has an answer (${sectionAll.length - missing})</option></select></label>`;
+    const answerSelect = $('#teacher-answer-filter select');
+    answerSelect.value = teacherAnswerFilter;
+    answerSelect.onchange = (e) => { teacherAnswerFilter = e.target.value; listExercises(); };
+  }
   const groups = groupBySubsection(exercises, teacherSubsections, section);
   if (!groups.some(g => subsectionKey(g.sub) === teacherSubFilter)) teacherSubFilter = 'all';
   const filter = $('#teacher-sub-filter');
@@ -1538,7 +1645,7 @@ async function listExercises() {
   if (filter.querySelector('select')) filter.querySelector('select').onchange = e => { teacherSubFilter = e.target.value; listExercises(); };
 
   if (!exercises.length && groups.length === 1) {
-    grid.innerHTML = '<p class="muted">No exercises in this section yet.</p>';
+    grid.innerHTML = `<p class="muted">${sectionAll.length ? 'No positions match this filter.' : 'No exercises in this section yet.'}</p>`;
     return;
   }
   // One dropdown moves an exercise to any section or subsection.
@@ -1850,6 +1957,13 @@ async function results(ex) {
 // Answers are separate from exercise solutions and student attempts.
 function answerDescription(raw) {
   try { const v = JSON.parse(raw); return v?.kind === 'board-answers-v1' ? (v.description || '') : ''; } catch { return ''; }
+}
+// True when a position already has an answer: saved answer lines or text, or an imported main line.
+function exerciseHasAnswer(ex) {
+  const found = readAnswer(ex.teacher_answer);
+  if (typeof found === 'string') { if (found.trim()) return true; }
+  else if (found.length || answerDescription(ex.teacher_answer).trim()) return true;
+  return (ex.solution || []).length > 0;
 }
 function readAnswer(raw) {
   if (!raw) return [];
