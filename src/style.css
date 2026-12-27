@@ -726,3 +726,13 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 @media (max-width: 760px) {
   .student-game-layout.three-col { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
 }
+
+/* v84: use the free width on the right for the descriptions column */
+#app:has(.student-game-layout.three-col) { width: min(1680px, 100%); }
+.student-game-layout.three-col { max-width: none; grid-template-columns: minmax(0, 560px) minmax(230px, 340px) minmax(260px, 1fr); }
+@media (max-width: 1150px) {
+  .student-game-layout.three-col { max-width: 920px; grid-template-columns: minmax(0, 560px) minmax(230px, 310px); }
+}
+@media (max-width: 760px) {
+  .student-game-layout.three-col { max-width: 560px; grid-template-columns: minmax(0, 1fr); }
+}
