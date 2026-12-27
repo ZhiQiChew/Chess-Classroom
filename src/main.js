@@ -295,7 +295,7 @@ async function student() {
   studentOpenPuzzle = (target, mode, skill) => {
     const vars = varsByEx[target.id] || [];
     const sec = target.section || 'opening';
-    if (mode === 'study' && (sec === 'opening' || (target.solution || []).length || vars.length)) variationViewer(target, vars, studentName, session.user.id, 'study');
+    if (mode === 'study' && (sec === 'opening' || (target.solution || []).length || vars.length || endgameAnswerLines(target))) variationViewer(target, vars, studentName, session.user.id, 'study');
     else play(target, studentName, mode, skill || 4, session.user.id, vars);
     window.scrollTo(0, 0);
   };
@@ -347,13 +347,13 @@ async function student() {
           rememberStudentLocation();
           if (mode === 'attempt') attemptChoice(ex, studentName, session.user.id);
           else if (mode === 'engine') engineSetup(ex, studentName, session.user.id);
-          else if (mode === 'study' && (selectedSection === 'opening' || (ex.solution || []).length || (varsByEx[ex.id] || []).length)) variationViewer(ex, varsByEx[ex.id] || [], studentName, session.user.id, 'study');
+          else if (mode === 'study' && (selectedSection === 'opening' || (ex.solution || []).length || (varsByEx[ex.id] || []).length || endgameAnswerLines(ex))) variationViewer(ex, varsByEx[ex.id] || [], studentName, session.user.id, 'study');
           else play(ex, studentName, mode, 4, session.user.id, varsByEx[ex.id] || []);
         };
         row.append(b);
       });
       const vars = varsByEx[ex.id] || [];
-      if (vars.length && selectedSection !== 'opening' && !free) {
+      if ((vars.length || endgameAnswerLines(ex)) && selectedSection !== 'opening' && !free) {
         const vb = document.createElement('button');
         vb.textContent = `Variations (${vars.length})`;
         vb.onclick = () => { rememberStudentLocation(); variationViewer(ex, vars, studentName, session.user.id); };
@@ -551,9 +551,20 @@ function engineSetup(ex, name, userId) {
   app.querySelectorAll('.engine-level').forEach((b) => { b.onclick = () => play(ex, name, 'engine', Number(b.dataset.level), userId); });
 }
 
+// Endgame: the teacher's answer variations (Edit answer) are what students see in Study line.
+function endgameAnswerLines(ex) {
+  if ((ex.section || 'opening') !== 'endgame') return null;
+  const found = readAnswer(ex.teacher_answer);
+  return Array.isArray(found) && found.length ? found : null;
+}
+
 function variationViewer(ex, vars, name, userId, mode = 'study') {
   const side = ex.student_color === 'black' ? 'black' : 'white';
-  const main = ex.solution || [];
+  const answerLines = endgameAnswerLines(ex);
+  const answerDesc = answerLines ? answerDescription(ex.teacher_answer) : '';
+  if (answerLines) vars = answerLines.slice(1).map((l) => ({ name: l.name, moves: l.moves || [], annotations: l.annotations || {}, description: l.description || '', shapes: l.shapes || {} }));
+  const main = answerLines ? answerLines[0].moves || [] : ex.solution || [];
+  const lineInfo = (idx) => (idx === 0 ? answerLines?.[0] : vars[idx - 1]);
   const options = [{ name: 'Main line', moves: main }, ...vars.map((v) => ({ name: v.name, moves: v.moves || [] }))];
   let currentIdx = 0;
   let current = options[0], pos = 0, ch = new Chess(ex.fen);
@@ -563,7 +574,7 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
       <aside class="student-game-sidebar">
         <div id="line-chooser" class="line-chooser"></div>
         <div class="var-controls"><button type="button" id="vstart" title="Start">⏮</button><button type="button" id="vprev" title="Back">◀</button><button type="button" id="vnext" title="Forward">▶</button><button type="button" id="vend" title="End">⏭</button></div>
-        <div id="vmoves" class="var-moves"></div><div id="study-annotation" class="study-annotation" aria-live="polite"></div>
+        <div id="study-description" class="study-description"></div><div id="vmoves" class="var-moves"></div><div id="study-annotation" class="study-annotation" aria-live="polite"></div>
         <button type="button" id="vplay">Practise this line</button>
       </aside>
     </div>`;
@@ -573,7 +584,8 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
     box.innerHTML = numbered(ex.fen, current.moves).map((m) => `${m.prefix ? `<span class="mn">${m.prefix}</span>` : ''}<button type="button" class="vm ${m.idx === pos ? 'active' : ''}" data-pos="${m.idx}">${esc(m.san)}</button>`).join('');
     box.querySelectorAll('.vm').forEach((b) => { b.onclick = () => go(Number(b.dataset.pos)); });
     const saved = (() => { try { return JSON.parse(ex.teacher_answer || '{}'); } catch { return {}; } })();
-    const marks = currentIdx === 0 ? (saved.mainAnnotations || {}) : ((vars[currentIdx - 1] || {}).annotations || {});
+    const marks = currentIdx === 0 ? (answerLines ? answerLines[0].annotations || {} : saved.mainAnnotations || {}) : ((vars[currentIdx - 1] || {}).annotations || {});
+    $('#study-description').innerHTML = [answerDesc, lineInfo(currentIdx)?.description].filter(Boolean).map((t) => `<p>${esc(t)}</p>`).join('');
     const mark = marks[String(pos - 1)];
     $('#study-annotation').textContent = mark ? [mark.glyph, mark.comment].filter(Boolean).join('  ') : '';
   }
@@ -585,6 +597,7 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
       try { const m = ch.move(current.moves[i]); last = [m.from, m.to]; } catch { pos = i; break; }
     }
     cg.set({ fen: ch.fen(), lastMove: last, check: ch.isCheck() });
+    cg.setShapes((lineInfo(currentIdx)?.shapes || {})[String(pos)] || []);
     renderMoves();
   }
   $('#back').onclick = returnToStudent;
@@ -605,6 +618,8 @@ function variationViewer(ex, vars, name, userId, mode = 'study') {
 
 // Middlegame and Checkmate: free play, no study lines, no hints.
 const FREE_SECTIONS = ['middlegame', 'checkmate'];
+// Sections where the teacher can write answers (variations with descriptions) and students can use Check answer.
+const ANSWER_SECTIONS = [...FREE_SECTIONS, 'endgame'];
 
 // Previous / next puzzle: only moves within the same section and subsection, in the order of the student's list.
 const puzzleSiblings = new Map();
@@ -908,8 +923,7 @@ function play(ex, name, mode, skill, userId, savedVariations = []) {
   }
   if (hasAnswer) $('#check-answer').onclick = () => {
     if (answerOpen) return closeAnswer();
-    if (busy) return;
-    if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+    if (busy || autoTimer) return msg('Wait for the reply, then check the answer.');
     answerOpen = true;
     $('#answer-panel').hidden = false;
     if (answerData.lines.length) { $('#answer-top').hidden = false; topAreas().forEach((el) => { if (el) el.style.display = 'none'; }); }
@@ -1628,7 +1642,7 @@ async function listExercises() {
   };
   const grid = $('#teacher-exercise-grid');
   const sectionAll = (data || []).filter((ex) => (ex.section || 'opening') === section);
-  const canFilterAnswers = FREE_SECTIONS.includes(section);
+  const canFilterAnswers = ANSWER_SECTIONS.includes(section);
   if (!canFilterAnswers) teacherAnswerFilter = 'all';
   const exercises = sectionAll.filter((ex) => teacherAnswerFilter === 'all' || (teacherAnswerFilter === 'none') === !exerciseHasAnswer(ex));
   if (canFilterAnswers) {
@@ -1802,7 +1816,7 @@ async function listExercises() {
       row.querySelector('.d').onclick = async () => {
         if (confirm(`Delete "${ex.title}" and all its attempts?`)) { await sb.from('exercises').delete().eq('id', ex.id); listExercises(); }
       };
-      if (FREE_SECTIONS.includes(section)) {
+      if (ANSWER_SECTIONS.includes(section)) {
         const answer = document.createElement('button'); answer.type = 'button'; answer.textContent = 'Edit answer';
         answer.onclick = () => { rememberTeacherLocation(ex.id); answerEditor(ex); };
         row.append(answer);
@@ -1974,6 +1988,10 @@ async function answerEditor(ex) {
   if (chan) { sb.removeChannel(chan); chan = null; }
   const old = readAnswer(ex.teacher_answer);
   let lines = Array.isArray(old) ? old.map(v => ({name:v.name, description:v.description || '', moves:[...v.moves], annotations:{...(v.annotations || {})}, shapes:{...(v.shapes || {})}})) : [];
+  if ((ex.section || 'opening') === 'endgame' && !lines.length && (ex.solution || []).length) {
+    let savedMain = {}; try { savedMain = JSON.parse(ex.teacher_answer || '{}').mainAnnotations || {}; } catch {}
+    lines.push({ name: 'Answer 1', description: '', moves: [...ex.solution], annotations: { ...savedMain }, shapes: {} });
+  }
   const { data: importedBranches } = await sb.from('variations').select('name,moves').eq('exercise_id', ex.id).order('created_at');
   (importedBranches || []).forEach(v => { if (!lines.some(x => JSON.stringify(x.moves) === JSON.stringify(v.moves || []))) lines.push({ name: v.name || 'Variation', description: '', moves: [...(v.moves || [])], annotations: {}, shapes: {} }); });
   let moves = [], pos = 0, edit = -1, ch = new Chess(ex.fen), draft = {}, drawShapes = {}; // drawShapes = arrows/circles of a line not saved yet, by position // draft = move comments of a line not saved yet
