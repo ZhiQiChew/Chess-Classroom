@@ -512,7 +512,14 @@ async function signInIdentifier(identifier, password) {
   const value = identifier.trim();
   if (value.includes('@')) return sb.auth.signInWithPassword({ email: value, password });
   const { data, error } = await sb.functions.invoke('username-login', { body: { username: value, password } });
-  if (error || !data?.access_token || !data?.refresh_token) return { error: error || new Error('Sign in failed') };
+  if (error || !data?.access_token || !data?.refresh_token) {
+    const status = error?.context?.status;
+    const failure = error || new Error('Sign in failed');
+    if (!status && error) failure.userMessage = 'Could not reach the username-login function. Please try your email, or ask your teacher to deploy the function.';
+    else if (status === 404) failure.userMessage = 'Username login is not set up yet (the username-login function is not deployed). Please sign in with your email.';
+    else if (status >= 500) failure.userMessage = 'The username-login function had a problem. Please sign in with your email.';
+    return { error: failure };
+  }
   return sb.auth.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
 }
 
@@ -528,7 +535,7 @@ function studentLogin() {
     $('#student-error').textContent = 'Signing in…';
     const { error } = await signInIdentifier($('#student-email').value, $('#student-password').value);
     button.disabled = false;
-    if (error) $('#student-error').textContent = 'Sign in failed. Check your username or email and password.';
+    if (error) $('#student-error').textContent = error.userMessage || 'Sign in failed. Check your username or email and password.';
     else {
       try { const role = await currentRole(); if (role !== 'student') { await sb.auth.signOut(); $('#student-error').textContent = 'This account is not assigned a student role. Contact your teacher.'; } else location.hash = '/student'; }
       catch (e) { await sb.auth.signOut(); $('#student-error').textContent = 'Could not verify account role: ' + e.message; }
@@ -1078,7 +1085,7 @@ function teacherLogin() {
     const button = $('#teacher-login'); button.disabled = true; $('#teacher-error').textContent = 'Signing in…';
     const { error } = await signInIdentifier($('#teacher-email').value, $('#teacher-password').value);
     button.disabled = false;
-    if (error) { $('#teacher-error').textContent = 'Sign in failed. Check your username or email and password.'; return; }
+    if (error) { $('#teacher-error').textContent = error.userMessage || 'Sign in failed. Check your username or email and password.'; return; }
     try { const role = await currentRole(); if (role !== 'teacher') { await sb.auth.signOut(); $('#teacher-error').textContent = 'This account is not assigned a teacher role.'; } else location.hash = '/teacher'; }
     catch (e) { await sb.auth.signOut(); $('#teacher-error').textContent = 'Could not verify account role: ' + e.message; }
   };
