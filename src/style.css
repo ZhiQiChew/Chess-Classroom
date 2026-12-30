@@ -707,7 +707,22 @@ label { color: #43554a; font-size: .9rem; font-weight: 700; }
 /* v79: answer / attempt filters and import option */
 #teacher-answer-filter, #student-attempt-filter { margin: 6px 0 10px; }
 .attempted-badge { color: #2f7d4f; font-weight: 600; font-size: .9em; white-space: nowrap; }
-.import-answers { display: block; margin: 8px 0; }
+.import-answer-option { width: min(100%, 760px); margin: 12px 0 8px; padding: 12px 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+.import-answers { display: flex; align-items: flex-start; gap: 10px; margin: 0; cursor: pointer; line-height: 1.5; }
+.import-answers input { flex: 0 0 18px; width: 18px; height: 18px; margin: 3px 0 0; }
+.import-answers span { min-width: 0; overflow-wrap: anywhere; }
+.import-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.import-actions #imsg { flex: 1 1 220px; }
+.student-visibility-note { margin: 4px 0 12px; }
+.student-visibility-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 170px; }
+.student-visibility-summary > span { white-space: nowrap; font-size: .9rem; color: var(--muted); }
+.student-visibility-summary > span b { color: var(--green-dark); font-size: 1rem; }
+.student-visibility-toggle { padding: 7px 10px; font-size: .82rem; }
+.student-visibility-details { flex: 1 0 100%; max-height: 180px; overflow: auto; margin: 2px 0 0; padding: 8px 10px 8px 26px; background: #f7faf7; border: 1px solid var(--line); border-radius: 9px; }
+.student-visibility-details li { padding: 3px 0; }
+.student-visibility-details li span { margin-left: 8px; color: var(--muted); font-size: .82rem; }
+.student-visibility-details[hidden] { display: none; }
+@media (max-width: 640px) { .import-answer-option { padding: 10px 11px; } .import-answers { gap: 8px; } }
 
 .study-description p { margin: 6px 0; }
 

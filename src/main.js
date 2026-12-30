@@ -1450,7 +1450,8 @@ async function teacher() {
       <label>Subsection <select id="exercise-subsection"></select></label><br>
       <input id="url" placeholder="https://lichess.org/study/XXXXXXXX"><br>
       <textarea id="pgn" placeholder="…or paste PGN here (needed for private studies)"></textarea><br>
-      <label class="import-answers"><input type="checkbox" id="import-answers" checked> Also import the main line and variations as the answer (comments, arrows and circles included)</label> <button id="preview-import" type="button">Preview positions</button> <button id="imp">Import</button> <span id="imsg"></span><div id="import-preview"></div>
+      <div class="import-answer-option"><label class="import-answers" for="import-answers"><input type="checkbox" id="import-answers" checked><span>Also import the main line and variations as the answer (comments, arrows and circles included)</span></label></div>
+      <div class="import-actions"><button id="preview-import" type="button">Preview positions</button> <button id="imp">Import</button> <span id="imsg"></span></div><div id="import-preview"></div>
       <hr class="section-divider">
       <h2>Add position manually</h2>
       <p class="muted">Set up a chess position directly on the board without importing a PGN.</p>
@@ -1602,15 +1603,34 @@ async function listStudents() {
   const { data, error } = await sb.rpc('list_students');
   if (!box.isConnected) return;
   if (error) { box.innerHTML = `<p class="muted">Approval is not set up (${esc(error.message)}). Run supabase-student-approval-migration.sql.</p>`; return; }
-  const [{ data: roles }, { data: classes }] = await Promise.all([
+  const [{ data: roles, error: rolesError }, { data: classes, error: classesError }, { data: exercises, error: exercisesError }, { data: visibility, error: visibilityError }] = await Promise.all([
     sb.from('user_roles').select('user_id, username, class_id').eq('role', 'student'),
-    sb.from('chess_classes').select('id, name').order('name')
+    sb.from('chess_classes').select('id, name').order('name'),
+    sb.from('exercises').select('id, title, section, subsection_id').order('created_at'),
+    sb.from('exercise_visibility').select('exercise_id, target_type, target_id')
   ]);
+  if (rolesError || classesError || exercisesError || visibilityError) {
+    box.innerHTML = `<p class="muted">Could not load student visibility overview: ${esc((rolesError || classesError || exercisesError || visibilityError).message)}</p>`;
+    return;
+  }
   const roleById = Object.fromEntries((roles || []).map(r => [r.user_id, r]));
-  const classOptions = `<option value="">Unassigned</option>` + (classes || []).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
   const waiting = data.filter((st) => !st.approved).length;
-  box.innerHTML = `<p>${waiting} waiting for approval <button id="refresh-students">Refresh</button></p>`
-    + data.map((st) => { const r = roleById[st.user_id] || {}; return `<div class="exercise-row student-account-row" data-id="${st.user_id}"><div class="student-account-info"><b>${esc(r.username || st.full_name || st.email)}</b><span class="exercise-side-label">${esc(st.email)}</span></div><label class="student-class-select-label">Class <select data-class-select><option value="">Unassigned</option>${(classes || []).map(c => `<option value="${c.id}" ${r.class_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>${st.approved ? '<button data-act="revoke">Remove access</button>' : '<button data-act="approve">Approve</button><button data-act="reject">Reject</button>'}</div>`; }).join('');
+  const visibilityRows = visibility || [];
+  const allExercises = exercises || [];
+  const visibleFor = (studentId, classId) => allExercises.filter(ex => visibilityRows.some(v => v.exercise_id === ex.id && ((v.target_type === 'student' && v.target_id === studentId) || (v.target_type === 'class' && classId && v.target_id === classId))));
+  box.innerHTML = `<p>${waiting} waiting for approval <button id="refresh-students">Refresh</button></p><p class="muted student-visibility-note">Visibility shows the exercises each student can currently access through their individual or class permissions.</p>`
+    + data.map((st) => {
+      const r = roleById[st.user_id] || {};
+      const visible = visibleFor(st.user_id, r.class_id);
+      const details = visible.length ? visible.map(ex => `<li><b>${esc(ex.title)}</b><span>${esc(SECTIONS.find(([key]) => key === (ex.section || 'opening'))?.[1] || ex.section || 'Opening')}</span></li>`).join('') : '<li class="muted">No exercises are currently visible.</li>';
+      return `<div class="exercise-row student-account-row" data-id="${st.user_id}"><div class="student-account-info"><b>${esc(r.username || st.full_name || st.email)}</b><span class="exercise-side-label">${esc(st.email)}</span></div><label class="student-class-select-label">Class <select data-class-select><option value="">Unassigned</option>${(classes || []).map(c => `<option value="${c.id}" ${r.class_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><div class="student-visibility-summary"><span><b>${visible.length}</b> / ${allExercises.length} visible</span><button type="button" class="student-visibility-toggle" aria-expanded="false">View visibility</button><ul class="student-visibility-details" hidden>${details}</ul></div>${st.approved ? '<button data-act="revoke">Remove access</button>' : '<button data-act="approve">Approve</button><button data-act="reject">Reject</button>'}</div>`;
+    }).join('');
+  box.querySelectorAll('.student-visibility-toggle').forEach(button => button.onclick = () => {
+    const details = button.nextElementSibling;
+    details.hidden = !details.hidden;
+    button.textContent = details.hidden ? 'View visibility' : 'Hide visibility';
+    button.setAttribute('aria-expanded', String(!details.hidden));
+  });
   $('#refresh-students').onclick = () => { listClasses(); listStudents(); };
   box.querySelectorAll('[data-class-select]').forEach(select => select.onchange = async () => {
     const id = select.closest('[data-id]').dataset.id; select.disabled = true;
