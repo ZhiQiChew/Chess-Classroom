@@ -222,9 +222,24 @@ async function profile() {
   const back = account.role === 'teacher' ? '/teacher' : '/student';
   app.innerHTML = `<main class="profile-page"><button id="profile-back">← Back</button><h1>My profile</h1>
     <section><h2>Account details</h2><p>Username: <strong>${esc(account.username)}</strong></p><p>Email: ${esc(session.user.email || '')}</p><p>Role: ${esc(account.role)}</p>
+    <form id="username-form"><label>New username <input id="new-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username" required></label><button type="submit">Save username</button></form>
     <button id="password-email">Change password via email</button><p id="profile-message" role="status"></p></section>
     ${account.role === 'student' ? '<section><h2>My progress</h2><div id="profile-progress">Loading…</div></section>' : ''}</main>`;
   $('#profile-back').onclick = () => { location.hash = back; };
+  $('#username-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const username = $('#new-username').value.trim().toLowerCase();
+    const message = $('#profile-message');
+    if (!/^[a-z0-9_]{3,24}$/.test(username)) { message.textContent = 'Use 3–24 letters, numbers or underscores.'; return; }
+    const button = $('#username-form button'); button.disabled = true;
+    const { error } = await sb.rpc('set_my_chess_username', { new_username: username });
+    button.disabled = false;
+    if (error) { message.textContent = error.message || 'Could not save username.'; return; }
+    account.username = username;
+    $('#username-form').previousElementSibling.querySelector('strong').textContent = username;
+    $('#new-username').value = '';
+    message.textContent = 'Username updated. You can now sign in with it.';
+  };
   $('#password-email').onclick = async () => {
     const b = $('#password-email'); b.disabled = true;
     const { error } = await sb.auth.resetPasswordForEmail(session.user.email, { redirectTo: location.origin + location.pathname });
@@ -451,7 +466,7 @@ function studentRegister(registrationToken = '') {
   app.innerHTML = `<main class="auth-card">
     <p class="auth-eyebrow">CHESS CLASSROOM</p>
     <h1>Create your student account</h1>
-    <p>Choose a username and register with your email. Your teacher will need to approve your account before you can practise. Use your email and password to sign in.</p>
+    <p>Choose a username and register with your email. Your teacher will need to approve your account before you can practise. Use your username or email and password to sign in.</p>
     <form id="student-register-form">
       <label>Username<input id="register-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username" placeholder="3–24 letters, numbers or underscores" required></label>
       <label>Email address<input id="register-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
@@ -512,14 +527,7 @@ async function signInIdentifier(identifier, password) {
   const value = identifier.trim();
   if (value.includes('@')) return sb.auth.signInWithPassword({ email: value, password });
   const { data, error } = await sb.functions.invoke('username-login', { body: { username: value, password } });
-  if (error || !data?.access_token || !data?.refresh_token) {
-    const status = error?.context?.status;
-    const failure = error || new Error('Sign in failed');
-    if (!status && error) failure.userMessage = 'Could not reach the username-login function. Please try your email, or ask your teacher to deploy the function.';
-    else if (status === 404) failure.userMessage = 'Username login is not set up yet (the username-login function is not deployed). Please sign in with your email.';
-    else if (status >= 500) failure.userMessage = 'The username-login function had a problem. Please sign in with your email.';
-    return { error: failure };
-  }
+  if (error || !data?.access_token || !data?.refresh_token) return { error: error || new Error('Sign in failed') };
   return sb.auth.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
 }
 
@@ -535,7 +543,7 @@ function studentLogin() {
     $('#student-error').textContent = 'Signing in…';
     const { error } = await signInIdentifier($('#student-email').value, $('#student-password').value);
     button.disabled = false;
-    if (error) $('#student-error').textContent = error.userMessage || 'Sign in failed. Check your username or email and password.';
+    if (error) $('#student-error').textContent = 'Sign in failed. Check your username or email and password.';
     else {
       try { const role = await currentRole(); if (role !== 'student') { await sb.auth.signOut(); $('#student-error').textContent = 'This account is not assigned a student role. Contact your teacher.'; } else location.hash = '/student'; }
       catch (e) { await sb.auth.signOut(); $('#student-error').textContent = 'Could not verify account role: ' + e.message; }
@@ -1085,7 +1093,7 @@ function teacherLogin() {
     const button = $('#teacher-login'); button.disabled = true; $('#teacher-error').textContent = 'Signing in…';
     const { error } = await signInIdentifier($('#teacher-email').value, $('#teacher-password').value);
     button.disabled = false;
-    if (error) { $('#teacher-error').textContent = error.userMessage || 'Sign in failed. Check your username or email and password.'; return; }
+    if (error) { $('#teacher-error').textContent = 'Sign in failed. Check your username or email and password.'; return; }
     try { const role = await currentRole(); if (role !== 'teacher') { await sb.auth.signOut(); $('#teacher-error').textContent = 'This account is not assigned a teacher role.'; } else location.hash = '/teacher'; }
     catch (e) { await sb.auth.signOut(); $('#teacher-error').textContent = 'Could not verify account role: ' + e.message; }
   };

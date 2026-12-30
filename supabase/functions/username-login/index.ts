@@ -19,7 +19,7 @@ Deno.serve(async (req) => {
     }
     const url = Deno.env.get('SUPABASE_URL')!;
     const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } });
-    const { data: role, error: lookupError } = await admin.from('user_roles').select('user_id').ilike('username', name.replace(/[\%_]/g, '\$&')).maybeSingle();
+    const { data: role, error: lookupError } = await admin.from('user_roles').select('user_id').eq('username', name).maybeSingle();
     if (lookupError || !role) return reply({ error: 'Invalid login credentials' }, 401);
     const { data: user, error: userError } = await admin.auth.admin.getUserById(role.user_id);
     if (userError || !user.user?.email) return reply({ error: 'Invalid login credentials' }, 401);
