@@ -1603,26 +1603,34 @@ async function listStudents() {
   const { data, error } = await sb.rpc('list_students');
   if (!box.isConnected) return;
   if (error) { box.innerHTML = `<p class="muted">Approval is not set up (${esc(error.message)}). Run supabase-student-approval-migration.sql.</p>`; return; }
-  const [{ data: roles, error: rolesError }, { data: classes, error: classesError }, { data: exercises, error: exercisesError }, { data: visibility, error: visibilityError }] = await Promise.all([
+  const [{ data: roles, error: rolesError }, { data: classes, error: classesError }, { data: exercises, error: exercisesError }, { data: visibility, error: visibilityError }, { data: subsections, error: subsectionsError }] = await Promise.all([
     sb.from('user_roles').select('user_id, username, class_id').eq('role', 'student'),
     sb.from('chess_classes').select('id, name').order('name'),
     sb.from('exercises').select('id, title, section, subsection_id').order('created_at'),
-    sb.from('exercise_visibility').select('exercise_id, target_type, target_id')
+    sb.from('exercise_visibility').select('exercise_id, target_type, target_id'),
+    sb.from('subsections').select('id, name, section')
   ]);
-  if (rolesError || classesError || exercisesError || visibilityError) {
-    box.innerHTML = `<p class="muted">Could not load student visibility overview: ${esc((rolesError || classesError || exercisesError || visibilityError).message)}</p>`;
+  if (rolesError || classesError || exercisesError || visibilityError || subsectionsError) {
+    box.innerHTML = `<p class="muted">Could not load student visibility overview: ${esc((rolesError || classesError || exercisesError || visibilityError || subsectionsError).message)}</p>`;
     return;
   }
   const roleById = Object.fromEntries((roles || []).map(r => [r.user_id, r]));
   const waiting = data.filter((st) => !st.approved).length;
   const visibilityRows = visibility || [];
   const allExercises = exercises || [];
-  const visibleFor = (studentId, classId) => allExercises.filter(ex => visibilityRows.some(v => v.exercise_id === ex.id && ((v.target_type === 'student' && v.target_id === studentId) || (v.target_type === 'class' && classId && v.target_id === classId))));
-  box.innerHTML = `<p>${waiting} waiting for approval <button id="refresh-students">Refresh</button></p><p class="muted student-visibility-note">Visibility shows the exercises each student can currently access through their individual or class permissions.</p>`
+  const subsectionById = Object.fromEntries((subsections || []).map(sub => [sub.id, sub]));
+  const sectionName = section => SECTIONS.find(([key]) => key === (section || 'opening'))?.[1] || section || 'Opening';
+  const visibleFor = (studentId, classId) => allExercises.filter(ex => visibilityRows.some(v => v.exercise_id === ex.id && ((v.target_type === 'student' && v.target_id === studentId) || (v.target_type === 'class' && classId && v.target_id === classId))))
+    .sort((a, b) => {
+      const subA = subsectionById[a.subsection_id]?.name || 'General';
+      const subB = subsectionById[b.subsection_id]?.name || 'General';
+      return subA.localeCompare(subB, undefined, { sensitivity: 'base' }) || sectionName(a.section).localeCompare(sectionName(b.section), undefined, { sensitivity: 'base' }) || (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true });
+    });
+  box.innerHTML = `<p>${waiting} waiting for approval <button id="refresh-students">Refresh</button></p><p class="muted student-visibility-note">Visibility shows the exercises each student can currently access through their individual or class permissions. Exercises are grouped by subsection and sorted alphabetically.</p>`
     + data.map((st) => {
       const r = roleById[st.user_id] || {};
       const visible = visibleFor(st.user_id, r.class_id);
-      const details = visible.length ? visible.map(ex => `<li><b>${esc(ex.title)}</b><span>${esc(SECTIONS.find(([key]) => key === (ex.section || 'opening'))?.[1] || ex.section || 'Opening')}</span></li>`).join('') : '<li class="muted">No exercises are currently visible.</li>';
+      const details = visible.length ? visible.map(ex => { const sub = subsectionById[ex.subsection_id]; return `<li><b>${esc(ex.title)}</b><span>${esc(sub?.name || 'General')} · ${esc(sectionName(ex.section))}</span></li>`; }).join('') : '<li class="muted">No exercises are currently visible.</li>';
       return `<div class="exercise-row student-account-row" data-id="${st.user_id}"><div class="student-account-info"><b>${esc(r.username || st.full_name || st.email)}</b><span class="exercise-side-label">${esc(st.email)}</span></div><label class="student-class-select-label">Class <select data-class-select><option value="">Unassigned</option>${(classes || []).map(c => `<option value="${c.id}" ${r.class_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><div class="student-visibility-summary"><span><b>${visible.length}</b> / ${allExercises.length} visible</span><button type="button" class="student-visibility-toggle" aria-expanded="false">View visibility</button><ul class="student-visibility-details" hidden>${details}</ul></div>${st.approved ? '<button data-act="revoke">Remove access</button>' : '<button data-act="approve">Approve</button><button data-act="reject">Reject</button>'}</div>`;
     }).join('');
   box.querySelectorAll('.student-visibility-toggle').forEach(button => button.onclick = () => {
