@@ -1465,6 +1465,10 @@ async function teacher() {
   app.querySelectorAll('[data-teacher-tab]').forEach(button => {
     button.onclick = () => {
       const target = button.dataset.teacherTab;
+      if (target !== 'exercises' && $('#exs')?.hidden) {
+        if (chan) { sb.removeChannel(chan); chan = null; }
+        $('#exs').hidden = false; $('#res').innerHTML = '';
+      }
       teacherActiveTab = target; rememberTeacherLocation();
       app.querySelectorAll('[data-teacher-tab]').forEach(tab => tab.classList.toggle('active', tab === button));
       app.querySelectorAll('.teacher-tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === `teacher-tab-${target}`));
@@ -1912,9 +1916,29 @@ async function manageExerciseVisibility(ex, row) {
   });
 }
 
+// Show exercise tools as a focused view rather than leaving them below the list.
+function openExerciseTool(ex, title) {
+  const list = $('#exs'), panel = $('#res');
+  if (!list || !panel) return;
+  list.hidden = true;
+  panel.hidden = false;
+  panel.innerHTML = `<button type="button" id="tool-back">← Back to exercises</button><div id="tool-content"></div>`;
+  $('#tool-back').onclick = () => {
+    if (chan) { sb.removeChannel(chan); chan = null; }
+    panel.innerHTML = ''; list.hidden = false;
+    const heading = $('#teacher-tab-exercises > h2');
+    (heading || list).scrollIntoView({ block: 'start' });
+  };
+  panel.scrollIntoView({ block: 'start' });
+  return $('#tool-content');
+}
+
 let watchedStudent = '';
 async function results(ex) {
-  $('#res').innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label> <button type="button" id="del-student" hidden></button><div class="row"><div><div id="vb" class="board small"></div><div class="var-controls"><button type="button" id="at-start" title="Start">⏮</button><button type="button" id="at-prev" title="Back">◀</button><button type="button" id="at-next" title="Forward">▶</button><button type="button" id="at-end" title="End">⏭</button></div></div><div class="bulk-tools"><label><input type="checkbox" id="sel-all"> Select all shown</label> <button type="button" id="del-selected" disabled>Delete selected (0)</button></div><div id="att">Loading…</div></div>`;
+  const tool = openExerciseTool(ex, 'Attempts');
+  if (!tool) return;
+  tool.innerHTML = `<h2>${esc(ex.title)} — student attempts</h2><label>Watch student <select id="watch-student"></select></label> <button type="button" id="del-student" hidden></button><div class="row"><div><div id="vb" class="board small"></div><div class="var-controls"><button type="button" id="at-start" title="Start">⏮</button><button type="button" id="at-prev" title="Back">◀</button><button type="button" id="at-next" title="Forward">▶</button><button type="button" id="at-end" title="End">⏭</button></div></div><div class="bulk-tools"><label><input type="checkbox" id="sel-all"> Select all shown</label> <button type="button" id="del-selected" disabled>Delete selected (0)</button></div><div id="att">Loading…</div></div>`;
+  tool.scrollIntoView({ block: 'start' });
   const view = Chessground($('#vb'), { fen: ex.fen, orientation: ex.board_orientation || ex.student_color || 'white', viewOnly: true });
   const rows = [];
   const picker = $('#watch-student');
@@ -2114,8 +2138,10 @@ async function answerEditor(ex) {
 /* ---------------- Teacher: variation editor ---------------- */
 async function variationEditor(ex) {
   if (chan) { sb.removeChannel(chan); chan = null; }
+  const tool = openExerciseTool(ex, 'Variations');
+  if (!tool) return;
   let ch = new Chess(ex.fen), line = [], pos = 0, editingId = null;
-  $('#res').innerHTML = `<h2>${esc(ex.title)} — variations</h2>
+  tool.innerHTML = `<h2>${esc(ex.title)} — variations</h2>
     <div class="row">
       <div class="board-wrap"><div id="vb" class="board"></div></div>
       <div class="var-editor">
@@ -2133,7 +2159,7 @@ async function variationEditor(ex) {
       </div>
     </div>
     <h3>Saved variations</h3><p class="muted">These are saved exercise lines, not student attempts.</p><div id="ve-list">Loading…</div>`;
-  $('#res').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  tool.scrollIntoView({ block: 'start' });
   const msg = (t) => ($('#ve-msg').textContent = t);
   const cg = Chessground($('#vb'), {
     fen: ex.fen, orientation: ex.board_orientation || (ex.student_color === 'black' ? 'black' : 'white'),
